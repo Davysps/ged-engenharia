@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
-import type { ContractRole } from '@prisma/client';
+import type { ContractRole, OrganizationRole } from '@prisma/client';
 import { prisma } from '../prisma';
 import { runWithTenant } from '../lib/tenantContext';
 
@@ -11,6 +11,7 @@ export interface AuthRequest extends Request {
   contractId?: number;
   contractRole?: ContractRole;
   organizationId?: number;
+  organizationRole?: OrganizationRole;
 }
 
 /**
@@ -227,6 +228,7 @@ export const requireOrganizationMembership = async (
       return;
     }
 
+    req.organizationRole = membership.role;
     next();
   } catch (error) {
     console.error('[Auth] Erro ao validar membership na organização:', error);

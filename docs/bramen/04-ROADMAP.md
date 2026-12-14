@@ -132,8 +132,12 @@ Etapa 1A.1 concluída: schema com `Client.organizationId` obrigatório, `ClientM
 migration catch-up validada em banco vazio; backfill idempotente executado no banco atual (11 memberships,
 8 clientes vinculados); CI ganhou o job `Migrations (banco vazio)`.
 
-**Próximos passos (1A.2+):** middleware central de tenant, módulos `clients`/`contracts` com quotas,
-convite de usuário do cliente, depois 1B (portal, RS256 + refresh token, RLS e testes negativos).
+Etapa 1A.2 concluída: API `/clients` (listar, detalhar, criar, renomear) com organização validada por
+`OrganizationMembership`, escrita restrita a `ORG_ADMIN`, cota de clientes ativos do plano e CNPJ único;
+8 testes de integração cobrindo isolamento entre organizações, membership negado e limite do plano.
+
+**Próximos passos (1A.3+):** API `/contracts` com quota do plano e vínculo membro/contrato, convite de
+usuário do cliente, depois 1B (portal do cliente, RS256 + refresh token, RLS e testes negativos).
 
 **Pendências conhecidas:**
 - `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.

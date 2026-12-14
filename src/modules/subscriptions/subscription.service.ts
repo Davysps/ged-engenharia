@@ -120,6 +120,47 @@ export class SubscriptionService {
   }
 
   /**
+   * Verifica se a organização pode cadastrar mais clientes ativos (ADR-002).
+   * A cota é por cliente ativo, não por contrato; o portal do cliente não conta.
+   */
+  static async checkClientCreationLimit(organizationId: number): Promise<SubscriptionLimitCheckResult> {
+    const subscription = await prisma.subscription.findUnique({
+      where: { organizationId },
+      include: { plan: true },
+    });
+
+    const maxActiveClients = subscription?.plan?.maxActiveClients ?? 3;
+    const isSubscriptionActive =
+      !subscription || subscription.status === 'ACTIVE' || subscription.status === 'TRIALING';
+
+    if (!isSubscriptionActive) {
+      return {
+        allowed: false,
+        reason: `Assinatura suspensa ou inadimplente (status: ${subscription?.status}). O cadastro de novos clientes está bloqueado.`,
+        currentCount: 0,
+        maxLimit: maxActiveClients,
+      };
+    }
+
+    const currentClientsCount = await prisma.client.count({ where: { organizationId } });
+
+    if (currentClientsCount >= maxActiveClients) {
+      return {
+        allowed: false,
+        reason: `Limite de clientes ativos do plano atingido (${currentClientsCount}/${maxActiveClients}). Faça upgrade para atender mais clientes.`,
+        currentCount: currentClientsCount,
+        maxLimit: maxActiveClients,
+      };
+    }
+
+    return {
+      allowed: true,
+      currentCount: currentClientsCount,
+      maxLimit: maxActiveClients,
+    };
+  }
+
+  /**
    * Retorna o resumo de utilização de recursos da organização.
    */
   static async getUsageOverview(organizationId: number) {

@@ -11,6 +11,8 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 - Backfill idempotente `prisma/backfill/fase1-tenant-backfill.ts` (`npm run backfill:fase1`): organização raiz, vínculo dos clientes legados, memberships e planos base.
 - CI: novo job `Migrations (banco vazio)` roda `prisma migrate deploy` + `migrate status` em Postgres efêmero.
 - Seed atualizado para criar organização, plano, assinatura e vínculos de portal do cliente; teste de auditoria agora limpa os dados que cria.
+- API `GET/POST/PATCH /clients` (1A.2): carteira de clientes sempre resolvida pela organização validada no header `x-organization-id`; escrita restrita a `ORG_ADMIN`; cota de clientes ativos do plano aplicada no servidor (`CLIENT_QUOTA_EXCEEDED`); CNPJ duplicado rejeitado (`CNPJ_ALREADY_EXISTS`); `OrganizationRole` exposto em `req.organizationRole`.
+- 8 testes de integração novos provando isolamento entre organizações, bloqueio de membership e cota de plano.
 
 ### Fase 0 — Fundação do programa Bramen Docs
 

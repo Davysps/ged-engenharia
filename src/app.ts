@@ -14,6 +14,7 @@ import planningRoutes from './modules/planning/planning.routes';
 import timesheetRoutes from './modules/timesheets/timesheet.routes';
 import auditRoutes from './modules/audit/audit.routes';
 import organizationRoutes from './modules/organizations/organization.routes';
+import clientRoutes from './modules/clients/client.routes';
 
 dotenv.config();
 
@@ -111,6 +112,9 @@ export function createApp() {
 
   // ADR-009: Gestão de Organizações Assinantes (Tenant SaaS)
   app.use('/organizations', organizationRoutes);
+
+  // Fase 1A: Carteira de clientes da consultoria (organization-scoped)
+  app.use('/clients', clientRoutes);
 
   return app;
 }
