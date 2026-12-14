@@ -9,6 +9,7 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 - Criar documentação viva em `docs/bramen/` (visão, mercado, arquitetura de tenancy, roadmap e decisões) e `README.md`.
 - Marcar roadmaps e contexto anteriores como históricos/superseded.
 - Adicionar pipeline de CI no GitHub Actions: backend (Prisma generate/db push, typecheck, testes de integração) e frontend (lint + build).
+- Corrigir o passo de sincronização do schema no CI: `prisma db push` não aceita mais `--skip-generate` no Prisma 7; actions atualizadas para v5.
 - Corrigir 28 erros de lint pré-existentes no frontend (0 erros; 7 warnings do React Compiler adiados para a Fase 2).
 - Rebrand textual para **Bramen Docs**: marca centralizada em `ged-frontend/src/lib/brand.ts`, login, layout de contrato, título/metadados e favicon.
 - Mover `GEMINI.TXT` e `teste-upload.html` para `.local/` (ignorado) e remover do versionamento.

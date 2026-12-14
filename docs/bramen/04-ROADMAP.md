@@ -124,9 +124,19 @@ consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
 
 ## 3. Onde estamos agora
 
-**Fase 0 — concluída e aguardando push/CI.**
-Próximo passo: revisar o diff, criar a branch `feat/fase-0-fundacao`, commits por etapa e push.
-Depois do OK do usuário: merge na `main` e abrir `feat/fase-1-nucleo-multi-tenant`.
+**Fase 0 — concluída em 2026-12-14, aguardando OK do usuário para merge na `main`.**
+Branch `feat/fase-0-fundacao` com CI verde (backend: typecheck + 24 testes de integração; frontend: lint 0 erros + build).
+
+**Decisões/observações abertas para o usuário:**
+- (a) `DATABASE_URL_TEST`: criar branch/DB Neon de teste e cadastrar o secret no GitHub (opcional — enquanto
+  não existir, o CI usa o Postgres 16 efêmero do runner, nos dois casos contra banco real).
+- (b) `arquitetura.md` e `uploads/GED-1782266718445-932525807.pdf` continuam versionados apesar de
+  listados no `.gitignore`; decidir se saem do índice (preservados em `.local/`) ou permanecem.
+- (c) Migrations Prisma ainda têm drift (`Organization`, `Plan`, `Subscription`, `OrganizationInvitation`,
+  `ClientMembership` sem migration própria); o CI usa `prisma db push` no banco de teste. Resolver na Fase 1.
+
+**Próximo passo:** após OK, merge `feat/fase-0-fundacao` → `main` e abrir `feat/fase-1-nucleo-multi-tenant`
+(responder antes às dúvidas da Fase 1: provedor de e-mail, dados legados, claim de organização no JWT).
 
 ## 4. Como retomar o contexto em uma nova sessão
 
