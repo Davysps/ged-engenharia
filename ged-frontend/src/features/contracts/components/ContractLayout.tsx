@@ -3,6 +3,7 @@ import { useParams, Outlet, Link, useLocation } from 'react-router-dom';
 import { ContractProvider, useContract } from '../../../contexts/ContractContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { brand } from '../../../lib/brand';
 import {
   LayoutDashboard,
   FolderOpen,
@@ -108,15 +109,15 @@ const ContractLayoutInner: React.FC = () => {
           <div className="flex items-center justify-between gap-4 h-16">
             {/* Identidade da Marca (ÉPICO 8: Refinamento Visual) */}
             <div className="flex items-center gap-3 shrink-0 pr-4 border-r border-gray-200 mr-4">
-              <span className="flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-md shadow-blue-200 shrink-0">
+              <span className="flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-[#0B2230] to-[#12566B] text-white shadow-md shadow-slate-300 shrink-0">
                 <Cloud className="w-5.5 h-5.5" />
               </span>
               <div className="leading-tight">
                 <span className="block text-base font-extrabold tracking-tight text-gray-900">
-                  GED <span className="text-blue-600">Engenharia</span>
+                  {brand.productLead} <span className="text-emerald-600">{brand.productTail}</span>
                 </span>
                 <span className="block text-[10px] font-semibold uppercase tracking-widest text-gray-400">
-                  Plataforma SaaS B2B
+                  {brand.tagline}
                 </span>
               </div>
             </div>

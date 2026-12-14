@@ -36,6 +36,7 @@ export interface FlowStage {
   icon: ReactElement;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- dados do fluxograma co-locados ao componente
 export const FLOW_STAGES: FlowStage[] = [
   { key: 'elaboracao', label: 'Elaboração', icon: <FilePen className="w-5 h-5" /> },
   { key: 'verificacao', label: 'Verificação', icon: <FileSearch className="w-5 h-5" /> },
@@ -58,6 +59,7 @@ export const FLOW_STAGES: FlowStage[] = [
  * - Etapa 5 (Emissão GRD)           → carimbo APROVACAO aprovado limpo
  * - Etapa 6 (Análise do Cliente)    → carimbo CLIENTE criado (pós-emissão)
  */
+// eslint-disable-next-line react-refresh/only-export-components -- helper do fluxograma co-locado ao componente
 export function getWorkflowStageIndex(revision: RevisionDetail | undefined): number {
   if (!revision) return 0;
 

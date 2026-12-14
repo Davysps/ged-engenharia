@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { managementService } from '../services/management.service';
 import type { ContractDiscipline, DisciplineFormInput } from '../types/management.types';
+import { getApiErrorMessage } from '../../../lib/errors';
 
 /**
  * Hook customizado para gerenciar o ciclo de vida das disciplinas
@@ -21,8 +22,8 @@ export function useDisciplines(contractId: number) {
     try {
       const data = await managementService.listDisciplines(contractId);
       setDisciplines(data);
-    } catch (err: any) {
-      setError(err?.response?.data?.error || 'Erro ao carregar disciplinas.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Erro ao carregar disciplinas.'));
     } finally {
       setIsLoading(false);
     }
@@ -36,10 +37,10 @@ export function useDisciplines(contractId: number) {
         const created = await managementService.createDiscipline(contractId, disciplineData);
         setDisciplines((prev) => [created, ...prev]);
         return created;
-      } catch (err: any) {
-        const msg = err?.response?.data?.error || 'Erro ao criar disciplina.';
+      } catch (err: unknown) {
+        const msg = getApiErrorMessage(err, 'Erro ao criar disciplina.');
         setError(msg);
-        throw new Error(msg);
+        throw new Error(msg, { cause: err });
       } finally {
         setIsLoading(false);
       }
@@ -52,15 +53,17 @@ export function useDisciplines(contractId: number) {
       setIsLoading(true);
       setError(null);
       try {
-        const updated = await managementService.updateDiscipline(contractId, disciplineId, disciplineData);
-        setDisciplines((prev) =>
-          prev.map((d) => (d.id === disciplineId ? updated : d))
+        const updated = await managementService.updateDiscipline(
+          contractId,
+          disciplineId,
+          disciplineData
         );
+        setDisciplines((prev) => prev.map((d) => (d.id === disciplineId ? updated : d)));
         return updated;
-      } catch (err: any) {
-        const msg = err?.response?.data?.error || 'Erro ao atualizar disciplina.';
+      } catch (err: unknown) {
+        const msg = getApiErrorMessage(err, 'Erro ao atualizar disciplina.');
         setError(msg);
-        throw new Error(msg);
+        throw new Error(msg, { cause: err });
       } finally {
         setIsLoading(false);
       }
@@ -75,10 +78,10 @@ export function useDisciplines(contractId: number) {
       try {
         await managementService.deleteDiscipline(contractId, disciplineId);
         setDisciplines((prev) => prev.filter((d) => d.id !== disciplineId));
-      } catch (err: any) {
-        const msg = err?.response?.data?.error || 'Erro ao remover disciplina.';
+      } catch (err: unknown) {
+        const msg = getApiErrorMessage(err, 'Erro ao remover disciplina.');
         setError(msg);
-        throw new Error(msg);
+        throw new Error(msg, { cause: err });
       } finally {
         setIsLoading(false);
       }

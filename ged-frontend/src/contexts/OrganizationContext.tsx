@@ -23,18 +23,15 @@ const OrganizationContext = createContext<OrganizationContextData>({} as Organiz
 export function OrganizationProvider({ children }: { children: ReactNode }) {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [activeOrganization, setActiveOrgState] = useState<Organization | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(() =>
+    Boolean(localStorage.getItem('@GED:token'))
+  );
 
   const fetchOrganizations = async () => {
-    try {
-      const token = localStorage.getItem('@GED:token');
-      if (!token) {
-        setOrganizations([]);
-        setActiveOrgState(null);
-        setIsLoading(false);
-        return;
-      }
+    const token = localStorage.getItem('@GED:token');
+    if (!token) return;
 
+    try {
       const res = await api.get('/organizations');
       const list: Organization[] = res.data?.organizations ?? [];
       setOrganizations(list);
@@ -64,7 +61,8 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    fetchOrganizations();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- bootstrap das organizações do usuário
+    void fetchOrganizations();
   }, []);
 
   const setActiveOrganization = (org: Organization) => {
@@ -89,6 +87,7 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook do contexto co-locado ao provider
 export function useOrganization() {
   return useContext(OrganizationContext);
 }

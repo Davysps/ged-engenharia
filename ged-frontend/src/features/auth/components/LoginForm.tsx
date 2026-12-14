@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '../../../contexts/AuthContext';
+import { getApiErrorMessage } from '../../../lib/errors';
+import { brand } from '../../../lib/brand';
 import { Building2, Lock, Mail, Loader2 } from 'lucide-react';
 
 export function LoginForm() {
@@ -17,8 +19,8 @@ export function LoginForm() {
       await login(email, senha);
       // O redirecionamento será feito no nível da rota futuramente
       console.log('Login efetuado com sucesso!');
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Erro ao conectar com o servidor.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Erro ao conectar com o servidor.'));
     } finally {
       setIsLoading(false);
     }
@@ -30,8 +32,11 @@ export function LoginForm() {
         <div className="p-3 bg-blue-600 rounded-lg mb-4">
           <Building2 className="w-8 h-8 text-white" />
         </div>
-        <h2 className="text-2xl font-bold text-gray-800">GED Engenharia</h2>
+        <h2 className="text-2xl font-bold text-gray-800">{brand.product}</h2>
         <p className="text-gray-500 text-sm mt-1">Acesse sua conta corporativa</p>
+        <p className="text-[11px] font-semibold uppercase tracking-widest text-gray-400 mt-2">
+          {brand.company}
+        </p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">

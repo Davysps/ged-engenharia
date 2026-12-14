@@ -1,4 +1,7 @@
-# GED Engenharia — Product Roadmap
+# GED Engenharia — Product Roadmap (HISTÓRICO)
+
+> ⚠️ **SUPERSEDED em 2026-12-14.** Este roadmap não é mais seguido. O roadmap vigente do **Bramen Docs**
+> está em [`../bramen/04-ROADMAP.md`](../bramen/04-ROADMAP.md). Conteúdo mantido apenas como histórico.
 
 **Versão:** 1.0 (Pós-Auditoria 2026-09-24)  
 **Horizonte:** 18 meses (6 releases trimestrais)  

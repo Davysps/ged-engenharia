@@ -1,7 +1,10 @@
-# GED Engenharia — Project Context
+# GED Engenharia — Project Context (HISTÓRICO)
 
-> **Documento de onboarding rápido para novas sessões de IA.**
-> Baseado na Auditoria FASE 00 (2026-09-24).
+> ⚠️ **SUPERSEDED em 2026-12-14.** Este documento descreve o produto como "GED Engenharia" e um roadmap
+> que não é mais seguido. O contexto vigente é **Bramen Docs** e está em
+> [`bramen/01-VISAO.md`](bramen/01-VISAO.md), [`bramen/03-ARQUITETURA-TENANT.md`](bramen/03-ARQUITETURA-TENANT.md),
+> [`bramen/04-ROADMAP.md`](bramen/04-ROADMAP.md) e [`bramen/05-DECISOES.md`](bramen/05-DECISOES.md).
+> O conteúdo abaixo fica apenas como registro histórico da auditoria FASE 00 (2026-09-24).
 
 ---
 

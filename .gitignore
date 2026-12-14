@@ -12,6 +12,8 @@ output/
 *.pdf
 
 # Artifacts and test files
+# Artefatos locais preservados fora do Git (ver docs/bramen/05-DECISOES.md, DEC-009)
+.local/
 ged-worker-python/output/
 teste-upload.html
 GEMINI.TXT

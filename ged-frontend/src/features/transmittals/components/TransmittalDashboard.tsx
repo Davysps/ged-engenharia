@@ -23,15 +23,6 @@ export const TransmittalDashboard: React.FC = () => {
   const [proposito, setProposito] = useState('PARA_CONHECIMENTO');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    // PATCH 10.4: o Cliente nunca carrega o acervo interno de emissão
-    if (isClient || activeTab === 'HISTORICO') {
-      fetchTransmittals();
-    } else {
-      fetchRealApprovedRevisions();
-    }
-  }, [activeTab, contractId, isClient]);
-
   const fetchTransmittals = async () => {
     try {
       const data = await transmittalService.list(Number(contractId));
@@ -49,6 +40,17 @@ export const TransmittalDashboard: React.FC = () => {
       console.error('Erro crítico ao buscar documentos reais:', error);
     }
   };
+
+  useEffect(() => {
+    // PATCH 10.4: o Cliente nunca carrega o acervo interno de emissão
+    if (isClient || activeTab === 'HISTORICO') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- carregamento por aba
+      void fetchTransmittals();
+    } else {
+      void fetchRealApprovedRevisions();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- carregamento por aba/contrato
+  }, [activeTab, contractId, isClient]);
 
   const handleToggleSelection = (id: number) => {
     if (!id) return; // PROTEÇÃO: Impede injeção de nulls no array

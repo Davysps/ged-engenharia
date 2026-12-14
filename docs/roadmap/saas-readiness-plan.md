@@ -1,4 +1,8 @@
-# Plano de evolução para SaaS GED profissional
+# Plano de evolução para SaaS GED profissional (HISTÓRICO)
+
+> ⚠️ **SUPERSEDED em 2026-12-14.** Este plano não é mais seguido. O roadmap vigente do **Bramen Docs**
+> está em [`../bramen/04-ROADMAP.md`](../bramen/04-ROADMAP.md), com decisões em
+> [`../bramen/05-DECISOES.md`](../bramen/05-DECISOES.md). O conteúdo abaixo é histórico.
 
 **Status:** plano inicial, baseado na leitura do repositório em 2026-10-13  
 **Objetivo:** sair do GED funcional atual para uma operação SaaS B2B segura, configurável e pronta para venda recorrente.
