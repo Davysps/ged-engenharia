@@ -4,6 +4,14 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 
 ## Não lançado
 
+### Fase 1 — Núcleo multi-tenant (em andamento)
+
+- Schema: `Client.organizationId` obrigatório; `ClientMembership` + `ClientRole` (portal do cliente); `ContractRole.DOC_CONTROL`; `Organization.branding/settings`; `Plan.maxActiveClients`/`maxInternalUsers` (limites antigos mantidos como legado).
+- Migration catch-up `20261214120000_bramen_fase1_tenant_core` que reproduz o schema completo em banco vazio (inclui `Organization`, `Plan`, `Subscription`, `OrganizationMembership`, `OrganizationInvitation` que estavam sem migration).
+- Backfill idempotente `prisma/backfill/fase1-tenant-backfill.ts` (`npm run backfill:fase1`): organização raiz, vínculo dos clientes legados, memberships e planos base.
+- CI: novo job `Migrations (banco vazio)` roda `prisma migrate deploy` + `migrate status` em Postgres efêmero.
+- Seed atualizado para criar organização, plano, assinatura e vínculos de portal do cliente; teste de auditoria agora limpa os dados que cria.
+
 ### Fase 0 — Fundação do programa Bramen Docs
 
 - Criar documentação viva em `docs/bramen/` (visão, mercado, arquitetura de tenancy, roadmap e decisões) e `README.md`.

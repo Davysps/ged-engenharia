@@ -4,6 +4,8 @@ import bcrypt from 'bcrypt';
 
 describe('AuditLog Immutability & Compliance (Phase 4)', () => {
   let userId: number;
+  let orgId: number;
+  let clientId: number;
   let contractId: number;
   let auditLogId: number;
 
@@ -18,11 +20,18 @@ describe('AuditLog Immutability & Compliance (Phase 4)', () => {
     });
     userId = user.id;
 
+    const org = await prisma.organization.create({
+      data: { nome: 'Organizacao Auditoria', slug: `org-audit-${Date.now()}` },
+    });
+    orgId = org.id;
+
     const client = await prisma.client.create({
       data: {
         nome: 'Cliente Auditoria',
+        organizationId: org.id,
       },
     });
+    clientId = client.id;
 
     const contract = await prisma.contract.create({
       data: {
@@ -48,8 +57,22 @@ describe('AuditLog Immutability & Compliance (Phase 4)', () => {
   });
 
   afterAll(async () => {
-    // Como a extensão protege AuditLog de delete, usamos o pool/query bruta apenas para o teardown limpo do teste
-    // ou deixamos persistido caso RLS/Trigger bloqueie.
+    // AuditLog é append-only na aplicação; o teardown usa SQL bruto para limpar o registro do teste.
+    if (auditLogId) {
+      await prisma.$executeRaw`DELETE FROM "AuditLog" WHERE "id" = ${auditLogId}`;
+    }
+    if (contractId) {
+      await prisma.contract.deleteMany({ where: { id: contractId } });
+    }
+    if (clientId) {
+      await prisma.client.deleteMany({ where: { id: clientId } });
+    }
+    if (orgId) {
+      await prisma.organization.deleteMany({ where: { id: orgId } });
+    }
+    if (userId) {
+      await prisma.user.deleteMany({ where: { id: userId } });
+    }
   });
 
   it('Tentativa de UPDATE em AuditLog deve ser terminantemente bloqueada com erro', async () => {

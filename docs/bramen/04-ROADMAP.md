@@ -22,7 +22,7 @@
 | Fase | Nome | Status | Branch |
 |---|---|---|---|
 | 0 | Fundação do programa Bramen Docs | **EM ANDAMENTO** | `feat/fase-0-fundacao` |
-| 1 | Núcleo multi-tenant da consultoria | Não iniciada | — |
+| 1 | Núcleo multi-tenant da consultoria | **EM ANDAMENTO** | `feat/fase-1-nucleo-multi-tenant` |
 | 2 | Design System & Experiência Bramen | Não iniciada | — |
 | 3 | Document Control 2.0 | Não iniciada | — |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | Não iniciada | — |
@@ -124,19 +124,23 @@ consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
 
 ## 3. Onde estamos agora
 
-**Fase 0 — concluída em 2026-12-14, aguardando OK do usuário para merge na `main`.**
-Branch `feat/fase-0-fundacao` com CI verde (backend: typecheck + 24 testes de integração; frontend: lint 0 erros + build).
+**Fase 0 — concluída e mergeada na `main`** (CI verde, marca Bramen Docs aplicada, higiene feita).
 
-**Decisões/observações abertas para o usuário:**
-- (a) ✅ `DATABASE_URL_TEST` configurado: banco Neon `ged_test` (branch principal, host direto) e secret
-  cadastrado no GitHub; o CI usa esse banco. Enquanto o secret não existir em outro ambiente, o fallback é o
-  Postgres 16 efêmero do runner.
-- (b) ✅ `arquitetura.md` e `uploads/GED-1782266718445-932525807.pdf` movidos para `.local/` e removidos do índice.
-- (c) Migrations Prisma ainda têm drift (`Organization`, `Plan`, `Subscription`, `OrganizationInvitation`,
-  `ClientMembership` sem migration própria); o CI usa `prisma db push` no banco de teste. Resolver na Fase 1.
+**Fase 1 — em andamento na branch `feat/fase-1-nucleo-multi-tenant`.**
+Etapa 1A.1 concluída: schema com `Client.organizationId` obrigatório, `ClientMembership`/`ClientRole`,
+`ContractRole.DOC_CONTROL`, `Organization.branding/settings` e limites de plano por cliente/usuário;
+migration catch-up validada em banco vazio; backfill idempotente executado no banco atual (11 memberships,
+8 clientes vinculados); CI ganhou o job `Migrations (banco vazio)`.
 
-**Próximo passo:** após OK, merge `feat/fase-0-fundacao` → `main` e abrir `feat/fase-1-nucleo-multi-tenant`
-(responder antes às dúvidas da Fase 1: provedor de e-mail, dados legados, claim de organização no JWT).
+**Próximos passos (1A.2+):** middleware central de tenant, módulos `clients`/`contracts` com quotas,
+convite de usuário do cliente, depois 1B (portal, RS256 + refresh token, RLS e testes negativos).
+
+**Pendências conhecidas:**
+- `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.
+- Migrations agora reproduzem o schema em banco vazio; o banco de desenvolvimento segue com `db push`
+  até o baseline ser resolvido (documentado em `05-DECISOES.md`).
+- Testes ainda usam o banco de desenvolvimento por padrão local (`DATABASE_URL`); no CI usam
+  `DATABASE_URL_TEST` (Neon `ged_test`) ou o Postgres efêmero.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

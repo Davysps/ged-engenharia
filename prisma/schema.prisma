@@ -39,8 +39,16 @@ enum ContractRole {
   GESTOR // Acesso total: cria, aprova e gerencia
   COORDENADOR // Acesso total: cria, aprova e gerencia
   ENGENHEIRO // Não cria documentos; decide tecnicamente (Verificação) e aponta horas
+  DOC_CONTROL // Controlador de documentos: MDR, GRD, numeração, prazos e distribuição
   PLANEJADOR // Foco em Planejamento e Pacotes de Trabalho; não aprova documento técnico
   LEITOR // Só pode visualizar/baixar
+}
+
+// ADR-010: Papéis do usuário externo (portal do cliente)
+enum ClientRole {
+  CLIENT_ADMIN // Administra os usuários do próprio cliente
+  CLIENT_REVIEWER // Revisa, comenta e aprova/reprova revisões e GRDs emitidas
+  CLIENT_VIEWER // Apenas visualiza e baixa o que foi emitido
 }
 
 enum RevisionStatus {
@@ -100,6 +108,9 @@ model Organization {
   slug         String                   @unique
   cnpj         String?                  @unique
   ativo        Boolean                  @default(true)
+  // ADR-010: configuração e identidade por organização (white-label na Fase 6)
+  branding     Json?
+  settings     Json?
   subscription Subscription?
   memberships  OrganizationMembership[]
   invitations  OrganizationInvitation[]
@@ -114,6 +125,10 @@ model Plan {
   nome          String
   tier          PlanTier       @unique @default(STARTER)
   maxStorageGB  Int            @default(50)
+  // ADR-002: cobrança por cliente ativo + faixa de usuários internos
+  maxActiveClients  Int        @default(3)
+  maxInternalUsers  Int        @default(10)
+  // Legado (pré-Bramen Docs): mantidos para compatibilidade, descontinuados
   maxContracts  Int            @default(10)
   maxUsers      Int            @default(20)
   precoMensal   Decimal        @db.Decimal(10, 2)
@@ -181,16 +196,33 @@ model OrganizationInvitation {
 
 model Client {
   id             Int           @id @default(autoincrement())
-  organization   Organization? @relation(fields: [organizationId], references: [id])
-  organizationId Int?
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId Int
   nome           String
   cnpj           String?       @unique
   contracts      Contract[]
   projects       Project[]
+  memberships    ClientMembership[]
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
   @@index([organizationId])
+}
+
+// ADR-010: vínculo do usuário externo com o cliente que ele pode acessar
+model ClientMembership {
+  id        Int        @id @default(autoincrement())
+  client    Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId  Int
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    Int
+  role      ClientRole @default(CLIENT_VIEWER)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@unique([clientId, userId])
+  @@index([userId])
+  @@index([clientId])
 }
 
 // ÉPICO 9: Hierarquia Estrutural — Cliente > Projeto > Contrato
@@ -262,6 +294,9 @@ model User {
 
   // ADR-009: Vínculo às organizações assinantes das quais faz parte
   organizationMemberships OrganizationMembership[]
+
+  // ADR-010: Vínculo como usuário externo de um ou mais clientes
+  clientMemberships ClientMembership[]
 
   contracts        ContractMembership[]
   documentsCreated Document[]           @relation("UserCreatedDocuments")

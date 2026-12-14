@@ -24,12 +24,43 @@ async function main() {
   await prisma.contractMembership.deleteMany();
   await prisma.contract.deleteMany();
   await prisma.project.deleteMany();
+  await prisma.clientMembership.deleteMany();
   await prisma.client.deleteMany();
+  await prisma.subscription.deleteMany();
+  await prisma.organizationInvitation.deleteMany();
+  await prisma.organizationMembership.deleteMany();
+  await prisma.organization.deleteMany();
   await prisma.user.deleteMany();
 
-  // 2. Criar Cliente e Contrato
+  // 2. Criar Organização (tenant raiz), Plano e Cliente
+  const organization = await prisma.organization.create({
+    data: { nome: 'Bramen Demo', slug: 'bramen-demo' },
+  });
+
+  const plan = await prisma.plan.upsert({
+    where: { tier: 'STARTER' },
+    update: {},
+    create: {
+      nome: 'Starter',
+      tier: 'STARTER',
+      precoMensal: 0,
+      maxActiveClients: 3,
+      maxInternalUsers: 10,
+      maxStorageGB: 50,
+    },
+  });
+
+  await prisma.subscription.create({
+    data: {
+      organizationId: organization.id,
+      planId: plan.id,
+      status: 'TRIALING',
+      trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+    },
+  });
+
   const client = await prisma.client.create({
-    data: { nome: 'Vale S.A.', cnpj: '33.592.510/0001-54' }
+    data: { nome: 'Vale S.A.', cnpj: '33.592.510/0001-54', organizationId: organization.id }
   });
 
   const contract = await prisma.contract.create({
@@ -64,6 +95,20 @@ async function main() {
   });
 
   // 4. Distribuir as Permissões no Contrato (RBAC — Etapa 2.6)
+  // 3.1 Vínculos de organização e portal do cliente (ADR-010)
+  await prisma.organizationMembership.createMany({
+    data: [
+      { organizationId: organization.id, userId: gestor.id, role: 'ORG_ADMIN' },
+      { organizationId: organization.id, userId: coordenador.id, role: 'ORG_MEMBER' },
+      { organizationId: organization.id, userId: engenheiro.id, role: 'ORG_MEMBER' },
+      { organizationId: organization.id, userId: planejador.id, role: 'ORG_MEMBER' },
+    ],
+  });
+
+  await prisma.clientMembership.create({
+    data: { clientId: client.id, userId: cliente.id, role: 'CLIENT_REVIEWER' },
+  });
+
   await prisma.contractMembership.createMany({
     data: [
       { userId: gestor.id, contractId: contract.id, role: 'GESTOR' },

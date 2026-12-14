@@ -113,15 +113,14 @@ src/
 6. Índices e RLS entram em migrations separadas, com feature flag e testes.
 7. `pgvector` será habilitado no Neon para a busca semântica (Fase 5).
 
-## 7. Dívidas estruturais conhecidas (pré-Fase 1)
+## 7. Dívidas estruturais conhecidas (Fase 1 em andamento)
 
-- Não existe CRUD de `Client`, `Project` ou `Contract`; o frontend só lista o que já existe.
-- `Client.organizationId` é opcional.
-- Prisma Extension filtra apenas `Client`; `findUnique/include` pode atravessar relações sem filtro.
-- Validação de membership duplicada em vários services.
-- `User.isClient` é flag global, sem vínculo com um `Client`.
-- Sem RLS, sem refresh token, sem reset de senha, sem e-mail transacional.
-- Migrations têm drift: `Organization`, `Plan`, `Subscription`, `OrganizationInvitation` e `ClientMembership`
-  ainda não possuem migration própria (uso de `db push` no CI/ambiente local).
-
-Essas dívidas são endereçadas prioritariamente na **Fase 1** e registradas em `05-DECISOES.md`.
+- Não existe CRUD de `Client`, `Project` ou `Contract`; o frontend só lista o que já existe (1A.2).
+- Prisma Extension filtra `Client` por organização, mas `findUnique/include` ainda pode atravessar relações
+  sem filtro; validação central de membership entra no middleware de tenant (1A.2).
+- Validação de membership duplicada em vários services — será centralizada em 1A.2.
+- `User.isClient` segue como flag legada; `ClientMembership` já existe no schema e no backfill, mas a
+  autorização ainda não a consulta (1B).
+- Sem RLS, sem refresh token, sem reset de senha, sem e-mail transacional (1B/4).
+- Banco de desenvolvimento usa `db push`; a migration catch-up já reproduz o schema em banco vazio e o CI
+  valida isso no job `Migrations`. Baseline definitivo fica para o fim da Fase 1.

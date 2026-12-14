@@ -108,14 +108,43 @@
   (react-hook-form/TanStack Table) serão resolvidos na Fase 2, junto com a refatoração de componentes.
 - **Consequência:** CI bloqueia novos erros, mas não novos warnings.
 
+## DEC-015 — E-mail transacional: AWS SES
+- **Data:** 2026-12-14
+- **Status:** aceita (proposta técnica; revisável nos pilotos)
+- **Decisão:** usar **AWS SES** (mesma conta AWS de S3/SQS) para convites, reset de senha e notificações,
+  atrás de uma interface `MailProvider` para permitir troca sem tocar nas regras de negócio.
+- **Racional:** evita um novo fornecedor e reaproveita a infraestrutura/credenciais já existentes. Se a
+  verificação de domínio ou a saída do sandbox do SES atrasar os pilotos, a implementação pode usar Resend
+  pela mesma interface.
+- **Consequência:** Fase 1B/4 implementa o provider, templates e o fluxo de verificação de domínio; nenhum
+  e-mail é enviado em testes (provider fake em memória apenas nos testes unitários, nunca em produção).
+
+## DEC-016 — Dados legados: backfill do banco atual
+- **Data:** 2026-12-14
+- **Status:** aceita
+- **Decisão:** a Fase 1 migra apenas os dados existentes no banco Neon atual, por meio de backfill idempotente
+  (`prisma/backfill/fase1-tenant-backfill.ts`). Não há importação de planilhas de clientes na Fase 1.
+- **Consequência:** usuários com `isClient=true` sem vínculo inferível recebem aviso e precisam ser vinculados
+  manualmente ao `Client` correto; a vinculação em massa entra na UI de clientes (Fase 1A).
+
+## DEC-017 — Contexto de organização validado por membership
+- **Data:** 2026-12-14
+- **Status:** aceita
+- **Decisão:** na Fase 1, a organização ativa continua vindo do header `x-organization-id`, mas **sempre
+  validada server-side** contra `OrganizationMembership` antes de qualquer query (middleware central de
+  tenant). O `organizationId` só vira claim do JWT quando o refresh token/RS256 entrar (Fase 1B), e o header
+  permanece para troca de organização sem novo login.
+- **Consequência:** nenhuma rota pode confiar no header sem validação; RLS usa o id já validado no contexto.
+  Testes negativos de membership passam a ser obrigatórios em toda rota nova.
+
 ---
 
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |
 |---|---|---|---|
-| O1 | Provedor de e-mail transacional | 1/4 | AWS SES · Resend · outro |
-| O2 | Dados legados a migrar | 1 | banco atual · importação de planilhas · ambos |
+| O1 | ~~Provedor de e-mail transacional~~ | 1/4 | ✅ AWS SES (DEC-015; Resend como fallback pela mesma interface) |
+| O2 | ~~Dados legados a migrar~~ | 1 | ✅ Backfill do banco atual (DEC-016) |
 | O3 | Estratégia DWG/DXF | 3 | PDF plotado · DXF viewer · conversão ODA no worker |
 | O4 | Provedor de IA e orçamento | 5 | OpenAI · Gemini · Azure · chave do cliente |
 | O5 | Gateway de pagamento | 8 | Stripe · Asaas · Pagar.me |
