@@ -136,8 +136,11 @@ Etapa 1A.2 concluída: API `/clients` (listar, detalhar, criar, renomear) com or
 `OrganizationMembership`, escrita restrita a `ORG_ADMIN`, cota de clientes ativos do plano e CNPJ único;
 8 testes de integração cobrindo isolamento entre organizações, membership negado e limite do plano.
 
-**Próximos passos (1A.3+):** API `/contracts` com quota do plano e vínculo membro/contrato, convite de
-usuário do cliente, depois 1B (portal do cliente, RS256 + refresh token, RLS e testes negativos).
+Etapa 1A.3 concluída: API `/contracts` (listar, criar, atualizar, membros) com isolamento por
+`client.organizationId`, criador como `GESTOR`, vínculo por e-mail e cota de usuários internos; 7 testes novos.
+
+**Próximos passos (1A.4+):** convite de usuário do cliente, tela de carteira de clientes/contratos no
+frontend, depois 1B (portal do cliente, RS256 + refresh token, RLS e testes negativos).
 
 **Pendências conhecidas:**
 - `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.

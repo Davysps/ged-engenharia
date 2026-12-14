@@ -13,6 +13,8 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 - Seed atualizado para criar organização, plano, assinatura e vínculos de portal do cliente; teste de auditoria agora limpa os dados que cria.
 - API `GET/POST/PATCH /clients` (1A.2): carteira de clientes sempre resolvida pela organização validada no header `x-organization-id`; escrita restrita a `ORG_ADMIN`; cota de clientes ativos do plano aplicada no servidor (`CLIENT_QUOTA_EXCEEDED`); CNPJ duplicado rejeitado (`CNPJ_ALREADY_EXISTS`); `OrganizationRole` exposto em `req.organizationRole`.
 - 8 testes de integração novos provando isolamento entre organizações, bloqueio de membership e cota de plano.
+- API `GET/POST/PATCH /contracts` e gestão de membros (`1A.3`): contratos resolvidos por `client.organizationId`, criador vira `GESTOR`; membro comum só enxerga contratos em que participa; vínculo por e-mail cria `OrganizationMembership` respeitando a cota de usuários internos (`INTERNAL_USER_QUOTA_EXCEEDED`); remoção do último gestor bloqueada (`LAST_CONTRACT_MANAGER`).
+- 7 testes de integração novos para contratos (isolamento, código único, papéis e cota de usuários).
 
 ### Fase 0 — Fundação do programa Bramen Docs
 

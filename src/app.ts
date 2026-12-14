@@ -15,6 +15,7 @@ import timesheetRoutes from './modules/timesheets/timesheet.routes';
 import auditRoutes from './modules/audit/audit.routes';
 import organizationRoutes from './modules/organizations/organization.routes';
 import clientRoutes from './modules/clients/client.routes';
+import contractRoutes from './modules/contracts/contract.routes';
 
 dotenv.config();
 
@@ -115,6 +116,9 @@ export function createApp() {
 
   // Fase 1A: Carteira de clientes da consultoria (organization-scoped)
   app.use('/clients', clientRoutes);
+
+  // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
+  app.use('/contracts', contractRoutes);
 
   return app;
 }
