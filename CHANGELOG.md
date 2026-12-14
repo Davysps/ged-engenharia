@@ -15,6 +15,8 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 - 8 testes de integração novos provando isolamento entre organizações, bloqueio de membership e cota de plano.
 - API `GET/POST/PATCH /contracts` e gestão de membros (`1A.3`): contratos resolvidos por `client.organizationId`, criador vira `GESTOR`; membro comum só enxerga contratos em que participa; vínculo por e-mail cria `OrganizationMembership` respeitando a cota de usuários internos (`INTERNAL_USER_QUOTA_EXCEEDED`); remoção do último gestor bloqueada (`LAST_CONTRACT_MANAGER`).
 - 7 testes de integração novos para contratos (isolamento, código único, papéis e cota de usuários).
+- Portal do cliente (1A.4): `GET/POST/PATCH/DELETE /clients/:id/members` vincula usuários externos com `ClientRole`, promove `isClient`, recusa usuários do time interno (`CLIENT_MEMBER_IS_INTERNAL`) e protege o último administrador (`LAST_CLIENT_ADMIN`).
+- 5 testes de integração novos para o portal do cliente.
 
 ### Fase 0 — Fundação do programa Bramen Docs
 

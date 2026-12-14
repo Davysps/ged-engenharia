@@ -139,8 +139,11 @@ Etapa 1A.2 concluída: API `/clients` (listar, detalhar, criar, renomear) com or
 Etapa 1A.3 concluída: API `/contracts` (listar, criar, atualizar, membros) com isolamento por
 `client.organizationId`, criador como `GESTOR`, vínculo por e-mail e cota de usuários internos; 7 testes novos.
 
-**Próximos passos (1A.4+):** convite de usuário do cliente, tela de carteira de clientes/contratos no
-frontend, depois 1B (portal do cliente, RS256 + refresh token, RLS e testes negativos).
+Etapa 1A.4 concluída: portal do cliente gerencia usuários existentes com `ClientRole`
+(`GET/POST/PATCH/DELETE /clients/:id/members`), recusa time interno e protege o último administrador.
+
+**Próximos passos (1A.5+):** telas de carteira de clientes/contratos no frontend, convite por e-mail e
+depois 1B (portal do cliente, RS256 + refresh token, RLS e testes negativos).
 
 **Pendências conhecidas:**
 - `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.

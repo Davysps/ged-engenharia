@@ -135,7 +135,25 @@
   tenant). O `organizationId` só vira claim do JWT quando o refresh token/RS256 entrar (Fase 1B), e o header
   permanece para troca de organização sem novo login.
 - **Consequência:** nenhuma rota pode confiar no header sem validação; RLS usa o id já validado no contexto.
+## DEC-017 — Contexto de organização validado por membership
+- **Data:** 2026-12-14
+- **Status:** aceita
+- **Decisão:** na Fase 1, a organização ativa continua vindo do header `x-organization-id`, mas **sempre
+  validada server-side** contra `OrganizationMembership` antes de qualquer query (middleware central de
+  tenant). O `organizationId` só vira claim do JWT quando o refresh token/RS256 entrar (Fase 1B), e o header
+  permanece para troca de organização sem novo login.
+- **Consequência:** nenhuma rota pode confiar no header sem validação; RLS usa o id já validado no contexto.
   Testes negativos de membership passam a ser obrigatórios em toda rota nova.
+
+## DEC-018 — Convite do usuário do portal fica para a 1B
+- **Data:** 2026-12-14
+- **Status:** aceita
+- **Decisão:** na 1A o portal do cliente gerencia apenas usuários **já existentes** (`ClientMembership`
+  por e-mail, com `ClientRole`). Criação de conta e definição de senha por convite dependem do provedor de
+  e-mail (DEC-015) e do fluxo de token/reset — entram na 1B, junto com RS256 + refresh token.
+- **Consequência:** nenhum usuário é criado com senha temporária "de mentira"; a API responde
+  `USER_NOT_FOUND` para e-mails sem conta e a UI orienta o administrador. Usuário do time interno não pode
+  ser vinculado ao portal (`CLIENT_MEMBER_IS_INTERNAL`).
 
 ---
 

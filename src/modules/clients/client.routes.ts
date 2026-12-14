@@ -1,7 +1,16 @@
 import { Router, Response, NextFunction } from 'express';
 import { verifyToken, requireOrganizationMembership } from '../../middlewares/auth.middleware';
 import type { AuthRequest } from '../../middlewares/auth.middleware';
-import { listClients, getClient, createClient, updateClient } from './client.controller';
+import {
+  listClients,
+  getClient,
+  createClient,
+  updateClient,
+  listClientMembers,
+  addClientMember,
+  updateClientMember,
+  removeClientMember,
+} from './client.controller';
 
 const router = Router();
 
@@ -20,5 +29,11 @@ router.get('/', listClients);
 router.post('/', requireOrgAdmin, createClient);
 router.get('/:id', getClient);
 router.patch('/:id', requireOrgAdmin, updateClient);
+
+// Portal do cliente: vínculo de usuários externos (1A.4)
+router.get('/:id/members', listClientMembers);
+router.post('/:id/members', requireOrgAdmin, addClientMember);
+router.patch('/:id/members/:userId', requireOrgAdmin, updateClientMember);
+router.delete('/:id/members/:userId', requireOrgAdmin, removeClientMember);
 
 export default router;
