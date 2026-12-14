@@ -128,10 +128,10 @@ consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
 Branch `feat/fase-0-fundacao` com CI verde (backend: typecheck + 24 testes de integração; frontend: lint 0 erros + build).
 
 **Decisões/observações abertas para o usuário:**
-- (a) `DATABASE_URL_TEST`: criar branch/DB Neon de teste e cadastrar o secret no GitHub (opcional — enquanto
-  não existir, o CI usa o Postgres 16 efêmero do runner, nos dois casos contra banco real).
-- (b) `arquitetura.md` e `uploads/GED-1782266718445-932525807.pdf` continuam versionados apesar de
-  listados no `.gitignore`; decidir se saem do índice (preservados em `.local/`) ou permanecem.
+- (a) ✅ `DATABASE_URL_TEST` configurado: banco Neon `ged_test` (branch principal, host direto) e secret
+  cadastrado no GitHub; o CI usa esse banco. Enquanto o secret não existir em outro ambiente, o fallback é o
+  Postgres 16 efêmero do runner.
+- (b) ✅ `arquitetura.md` e `uploads/GED-1782266718445-932525807.pdf` movidos para `.local/` e removidos do índice.
 - (c) Migrations Prisma ainda têm drift (`Organization`, `Plan`, `Subscription`, `OrganizationInvitation`,
   `ClientMembership` sem migration própria); o CI usa `prisma db push` no banco de teste. Resolver na Fase 1.
 

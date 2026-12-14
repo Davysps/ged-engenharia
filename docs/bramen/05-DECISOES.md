@@ -61,8 +61,9 @@
 - **Status:** aceita
 - **Decisão:** o CI usa `DATABASE_URL_TEST` (branch/DB Neon) quando o secret existir; até lá, usa um
   Postgres 16 efêmero do runner como fallback. Em ambos os casos, testes de integração rodam contra Postgres real.
-- **Consequência:** o pipeline não fica bloqueado pela criação do secret; quando o Neon de teste for configurado,
-  passa a ser usado automaticamente. Nunca usar o banco de desenvolvimento no CI.
+- **Consequência:** o banco de teste `ged_test` foi criado no Neon e o secret `DATABASE_URL_TEST` está
+  cadastrado no repositório; o pipeline não fica bloqueado pela criação do secret e, quando ele não existir
+  em outro ambiente, usa o fallback. Nunca usar o banco de desenvolvimento no CI.
 
 ## DEC-009 — Artefatos locais fora do Git
 - **Data:** 2026-12-14
