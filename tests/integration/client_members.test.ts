@@ -4,6 +4,7 @@ import { createApp } from '../../src/app';
 import { prisma } from '../../src/prisma';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { purgeOrganizationsBySlugPrefix, purgeUsersByEmailPrefix } from '../helpers/testData';
 
 describe('Client portal members (Fase 1A.4)', () => {
   const app = createApp();
@@ -26,6 +27,9 @@ describe('Client portal members (Fase 1A.4)', () => {
   });
 
   beforeAll(async () => {
+    await purgeOrganizationsBySlugPrefix('org-portal-');
+    await purgeUsersByEmailPrefix('portal-');
+
     const senhaHash = await bcrypt.hash('Senha123!', 10);
     const suffix = Date.now();
 
@@ -92,14 +96,8 @@ describe('Client portal members (Fase 1A.4)', () => {
   });
 
   afterAll(async () => {
-    const orgIds = [orgAId, orgBId];
-    await prisma.clientMembership.deleteMany({
-      where: { client: { organizationId: { in: orgIds } } },
-    });
-    await prisma.client.deleteMany({ where: { organizationId: { in: orgIds } } });
-    await prisma.organizationMembership.deleteMany({ where: { organizationId: { in: orgIds } } });
-    await prisma.organization.deleteMany({ where: { id: { in: orgIds } } });
-    await prisma.user.deleteMany({ where: { email: { contains: 'portal-' } } });
+    await purgeOrganizationsBySlugPrefix('org-portal-');
+    await purgeUsersByEmailPrefix('portal-');
   });
 
   it('vincula usuário externo e o marca como cliente', async () => {

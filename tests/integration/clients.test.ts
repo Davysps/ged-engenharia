@@ -5,6 +5,7 @@ import { prisma } from '../../src/prisma';
 import { SubscriptionService } from '../../src/modules/subscriptions/subscription.service';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { purgeOrganizationsBySlugPrefix, purgeUsersByEmailPrefix } from '../helpers/testData';
 
 describe('Clients API — carteira da consultoria (Fase 1A)', () => {
   const app = createApp();
@@ -25,6 +26,9 @@ describe('Clients API — carteira da consultoria (Fase 1A)', () => {
   };
 
   beforeAll(async () => {
+    await purgeOrganizationsBySlugPrefix('org-clients-');
+    await purgeUsersByEmailPrefix('clients-');
+
     const senhaHash = await bcrypt.hash('Senha123!', 10);
     const suffix = Date.now();
 
@@ -73,15 +77,8 @@ describe('Clients API — carteira da consultoria (Fase 1A)', () => {
   });
 
   afterAll(async () => {
-    await prisma.client.deleteMany({ where: { organizationId: { in: [orgAId, orgBId] } } });
-    await prisma.subscription.deleteMany({ where: { organizationId: { in: [orgAId, orgBId] } } });
-    await prisma.organizationMembership.deleteMany({
-      where: { organizationId: { in: [orgAId, orgBId] } },
-    });
-    await prisma.organization.deleteMany({ where: { id: { in: [orgAId, orgBId] } } });
-    await prisma.user.deleteMany({
-      where: { email: { contains: 'clients-' } },
-    });
+    await purgeOrganizationsBySlugPrefix('org-clients-');
+    await purgeUsersByEmailPrefix('clients-');
   });
 
   it('rejeita requisição sem x-organization-id', async () => {

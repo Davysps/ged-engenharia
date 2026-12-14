@@ -5,6 +5,7 @@ import { prisma } from '../../src/prisma';
 import { SubscriptionService } from '../../src/modules/subscriptions/subscription.service';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { purgeOrganizationsBySlugPrefix, purgeUsersByEmailPrefix } from '../helpers/testData';
 
 describe('Contracts API — contratos da consultoria (Fase 1A)', () => {
   const app = createApp();
@@ -32,6 +33,10 @@ describe('Contracts API — contratos da consultoria (Fase 1A)', () => {
   };
 
   beforeAll(async () => {
+    // Remove sobras de execuções interrompidas antes de semear esta suíte.
+    await purgeOrganizationsBySlugPrefix('org-contracts-');
+    await purgeUsersByEmailPrefix('contracts-');
+
     senhaHash = await bcrypt.hash('Senha123!', 10);
     const suffix = Date.now();
 
@@ -104,16 +109,8 @@ describe('Contracts API — contratos da consultoria (Fase 1A)', () => {
   });
 
   afterAll(async () => {
-    const orgIds = [orgAId, orgBId];
-    await prisma.contractMembership.deleteMany({
-      where: { contract: { client: { organizationId: { in: orgIds } } } },
-    });
-    await prisma.contract.deleteMany({ where: { client: { organizationId: { in: orgIds } } } });
-    await prisma.client.deleteMany({ where: { organizationId: { in: orgIds } } });
-    await prisma.subscription.deleteMany({ where: { organizationId: { in: orgIds } } });
-    await prisma.organizationMembership.deleteMany({ where: { organizationId: { in: orgIds } } });
-    await prisma.organization.deleteMany({ where: { id: { in: orgIds } } });
-    await prisma.user.deleteMany({ where: { email: { contains: 'contracts-' } } });
+    await purgeOrganizationsBySlugPrefix('org-contracts-');
+    await purgeUsersByEmailPrefix('contracts-');
   });
 
   it('exige organização ativa e membership', async () => {
