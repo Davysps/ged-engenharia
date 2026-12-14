@@ -389,7 +389,8 @@ function ClientDashboard({ contractId }: ClientDashboardProps) {
   };
 
   useEffect(() => {
-    fetchClientData();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carregamento inicial do portal
+    void fetchClientData();
   }, [contractId]);
 
   if (isLoading) {
@@ -516,7 +517,8 @@ function OperationalDashboard() {
   };
 
   useEffect(() => {
-    fetchDashboard();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carregamento inicial do dashboard
+    void fetchDashboard();
   }, [contractId]);
 
   if (isLoading) {

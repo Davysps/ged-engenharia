@@ -67,6 +67,7 @@ function StageBadge({ stage }: { stage: string }) {
 // desbloqueiam nova revisão — o retrabalho usa a Correção Interna.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// eslint-disable-next-line react-refresh/only-export-components -- helper de fluxo co-locado ao componente
 export function canCreateNewRevision(revision: RevisionDetail): boolean {
   const approvals = revision.approvalWorkflows ?? [];
   const hasOpenPending = approvals.some((a) => a.status === 'PENDENTE');
@@ -90,6 +91,7 @@ export function canCreateNewRevision(revision: RevisionDetail): boolean {
 
 export type RevisionFooterMode = 'INTERNAL_REWORK' | 'NEW_OFFICIAL_REVISION' | 'LOCKED';
 
+// eslint-disable-next-line react-refresh/only-export-components -- helper de fluxo co-locado ao componente
 export function getRevisionFooterMode(revision: RevisionDetail): RevisionFooterMode {
   const stageIndex = getWorkflowStageIndex(revision);
 
@@ -922,7 +924,8 @@ export function DocumentDetail() {
   };
 
   useEffect(() => {
-    fetchDocument();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carregamento inicial do documento
+    void fetchDocument();
   }, [rawId]);
 
   // ÉPICO 9: Carrega o histórico de horas assim que o documento é aberto

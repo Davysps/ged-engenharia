@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { managementService } from '../services/management.service';
 import type { ContractUser, UserInviteInput } from '../types/management.types';
+import { getApiErrorMessage } from '../../../lib/errors';
 
 /**
  * Hook customizado para gerenciar o ciclo de vida dos usuários
@@ -21,8 +22,8 @@ export function useUsers(contractId: number) {
     try {
       const data = await managementService.listUsers(contractId);
       setUsers(data);
-    } catch (err: any) {
-      setError(err?.response?.data?.error || 'Erro ao carregar usuários.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Erro ao carregar usuários.'));
     } finally {
       setIsLoading(false);
     }
@@ -36,10 +37,10 @@ export function useUsers(contractId: number) {
         const created = await managementService.inviteUser(contractId, inviteData);
         setUsers((prev) => [created, ...prev]);
         return created;
-      } catch (err: any) {
-        const msg = err?.response?.data?.error || 'Erro ao convidar usuário.';
+      } catch (err: unknown) {
+        const msg = getApiErrorMessage(err, 'Erro ao convidar usuário.');
         setError(msg);
-        throw new Error(msg);
+        throw new Error(msg, { cause: err });
       } finally {
         setIsLoading(false);
       }

@@ -1,8 +1,8 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/axios';
 
-// Tipagens baseadas no retorno do seu auth.controller.ts
+// Tipagem baseada no retorno do auth.controller.ts
 interface User {
   id: number;
   nome: string;
@@ -21,30 +21,30 @@ interface AuthContextData {
 
 const AuthContext = createContext<AuthContextData>({} as AuthContextData);
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-
-  useEffect(() => {
-    // Ao iniciar a aplicação, verifica se já existe um usuário salvo
+function readStoredUser(): User | null {
+  try {
     const storedUser = localStorage.getItem('@GED:user');
     const storedToken = localStorage.getItem('@GED:token');
+    if (!storedUser || !storedToken) return null;
+    return JSON.parse(storedUser) as User;
+  } catch {
+    return null;
+  }
+}
 
-    if (storedUser && storedToken) {
-      setUser(JSON.parse(storedUser));
-    }
-  }, []);
+export function AuthProvider({ children }: { children: ReactNode }) {
+  // Inicialização preguiçosa: evita setState síncrono dentro de useEffect.
+  const [user, setUser] = useState<User | null>(readStoredUser);
 
   const login = async (email: string, senha: string) => {
-    // Bate na rota que você construiu no auth.routes.ts
     const response = await api.post('/auth/login', { email, senha });
-    
-    const { token, user } = response.data;
 
-    // Salva no navegador para persistência
+    const { token, user: loggedUser } = response.data;
+
     localStorage.setItem('@GED:token', token);
-    localStorage.setItem('@GED:user', JSON.stringify(user));
+    localStorage.setItem('@GED:user', JSON.stringify(loggedUser));
 
-    setUser(user);
+    setUser(loggedUser);
   };
 
   const logout = () => {
@@ -61,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 // Hook customizado para facilitar o uso nos componentes
+// eslint-disable-next-line react-refresh/only-export-components -- hook do contexto co-locado ao provider
 export function useAuth() {
   return useContext(AuthContext);
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useContract } from '../../../contexts/ContractContext';
 import { api } from '../../../lib/axios'; // <-- Importação da nossa instância configurada do Axios
+import { getApiErrorMessage } from '../../../lib/errors';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { documentService } from '../services/document.service';
 import { CheckCircle, XCircle, Clock, FileSignature, AlertCircle, ChevronDown, MessageSquare, Loader2, Paperclip } from 'lucide-react';
@@ -59,9 +60,9 @@ export function ApprovalDashboard() {
           params: { contractId: contract?.id }
         });
         setPendingDocs(response.data);
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error('Erro ao carregar o painel de aprovações:', error);
-        setErrorMessage(error.response?.data?.error || 'Não foi possível carregar as pendências.');
+        setErrorMessage(getApiErrorMessage(error, 'Não foi possível carregar as pendências.'));
       } finally {
         setIsLoading(false);
       }
@@ -91,8 +92,8 @@ export function ApprovalDashboard() {
       resetPanel();
       // Otimização de UI: Remove do estado local sem forçar um re-render completo do backend
       setPendingDocs(docs => docs.filter(doc => doc.id !== id));
-    } catch (error: any) {
-      setErrorMessage(error.response?.data?.error || 'Erro ao processar a ação de aprovação.');
+    } catch (error: unknown) {
+      setErrorMessage(getApiErrorMessage(error, 'Erro ao processar a ação de aprovação.'));
     } finally {
       setIsSubmitting(false);
     }
