@@ -1,0 +1,142 @@
+# Bramen Docs — Roadmap por Fases
+
+> **Documento vivo.** Última atualização: 2026-12-14.
+> Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
+> Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
+
+---
+
+## 0. Protocolo de execução
+
+1. **Uma fase por vez.** Antes de iniciar cada fase, as dúvidas listadas devem ser respondidas.
+2. **Etapas pequenas.** Cada etapa termina com testes verdes + typecheck/lint/build + commit convencional
+   + **push na branch da fase**.
+3. **Branch por fase:** `feat/fase-N-slug` a partir da `main`. Ao fim da fase: evidências + **pausa para OK**
+   → merge na `main` → próxima branch.
+4. **Sem atalhos:** nada de `--no-verify`, teste desabilitado, mock de funcionalidade ou segredo no Git.
+5. **Cobertura:** ≥ 80% nos arquivos novos/alterados; teste de isolamento de tenant em toda rota nova.
+6. **Documentação viva:** cada fase atualiza este roadmap, `05-DECISOES.md` e `CHANGELOG.md`.
+
+## 1. Status das fases
+
+| Fase | Nome | Status | Branch |
+|---|---|---|---|
+| 0 | Fundação do programa Bramen Docs | **EM ANDAMENTO** | `feat/fase-0-fundacao` |
+| 1 | Núcleo multi-tenant da consultoria | Não iniciada | — |
+| 2 | Design System & Experiência Bramen | Não iniciada | — |
+| 3 | Document Control 2.0 | Não iniciada | — |
+| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | Não iniciada | — |
+| 5 | Inteligência Bramen (IA) | Não iniciada | — |
+| 6 | White-label, colaboração e mobilidade | Não iniciada | — |
+| 7 | Analytics e Planejamento | Não iniciada | — |
+| 8 | Comercialização e Operação | Não iniciada | — |
+| 9 | Piloto e go-to-market | Contínua | — |
+
+## 2. Fases
+
+### Fase 0 — Fundação do programa Bramen Docs (2–3 dias)
+**Objetivo:** base de processo, marca, CI e documentação para não perder contexto.
+
+- [x] Documentação viva em `docs/bramen/` (visão, mercado, arquitetura, roadmap, decisões).
+- [x] README do projeto com stack, setup, testes e processo.
+- [x] CI no GitHub Actions (backend: typecheck + testes; frontend: lint + build).
+- [x] Correção dos 28 erros de lint pré-existentes no frontend (0 erros; warnings do React Compiler ficam para a Fase 2).
+- [x] Marca "Bramen Docs" centralizada e aplicada (login, dashboard, layout, título).
+- [x] Artefatos `GEMINI.TXT` e `teste-upload.html` fora do Git, preservados em `.local/`.
+- [x] Varredura de segredos em arquivos versionados (sem achados; `.env` fora do índice).
+
+**Gate:** CI verde no GitHub; login exibe Bramen Docs; docs publicados; push feito.
+
+### Fase 1 — Núcleo multi-tenant da consultoria (8–12 dias)
+**Objetivo:** a consultoria administra seus clientes, projetos, contratos e usuários; o cliente externo entra no portal.
+
+**1A — Carteira da consultoria**
+- Migration + backfill idempotente: `Client.organizationId` obrigatório; `ClientMembership` + `ClientRole`;
+  `ContractRole += DOC_CONTROL`; `Organization.branding/settings`; `Plan` com `maxActiveClients`,
+  `maxInternalUsers`, `maxStorageGB`.
+- Módulos `clients` e `contracts`; middleware central de tenant; quotas.
+- Frontend: Clientes, detalhe do cliente com projetos, wizard de contrato.
+
+**1B — Portal, auth e RLS**
+- Convite de usuário do cliente e aceite; portal restrito ao `clientId`.
+- JWT RS256 + refresh token rotativo; logout revogável; reset de senha.
+- RLS em todas as tabelas tenant-scoped + role `NOBYPASSRLS` + `RLS_ENFORCEMENT`.
+- Testes negativos de isolamento.
+
+**Gate:** consultoria A cria cliente → projeto → contrato → convida cliente → cliente vê só o seu contrato;
+consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
+
+**Dúvidas antes de iniciar:** (a) provedor de e-mail; (b) dados legados para migrar; (c) manter
+`x-organization-id` validado por membership (recomendado) ou mover para claim do JWT.
+
+### Fase 2 — Design System & Experiência Bramen (4–6 dias)
+- Tokens Tailwind v4 (azul-petróleo + verde-sinal), Inter/Geist, dark/light, motion.
+- Biblioteca `ged-frontend/src/ui/*` (Radix + cmdk + sonner + recharts + cva).
+- App Shell: sidebar, seletor de organização, command palette (Ctrl+K), notificações, breadcrumbs, mobile.
+- Redesenho de login, dashboard da consultoria, clientes, documentos, aprovações, GRD, planejamento, auditoria.
+- Vitest + RTL no frontend; acessibilidade e code-splitting.
+
+**Gate:** build/lint/testes; Lighthouse ≥ 90 em acessibilidade/boas práticas; screenshots; push.
+
+### Fase 3 — Document Control 2.0 (8–12 dias)
+- Tipos de documento + schema de metadados; numeração configurável; propósito de emissão; ISO 19650
+  (`informationState`, `suitabilityCode`, `classification`); formato A0–A4 + A1 equivalente.
+- Upload presigned com hash SHA-256, páginas, check-in/check-out, conversão Office→PDF, thumbnails.
+- Viewer PDF.js + DXF; markup/redlining; comparação de revisões (texto + visual); MDR 2.0 com import/export;
+  busca full-text PT-BR.
+
+**Gate:** importar MDR → R0 escaneada → OCR → busca → markup → R1 → comparar → MDR atualizado; push.
+
+### Fase 4 — Workflow configurável, GRD 2.0, assinatura e notificações (8–12 dias)
+- Workflow templates por contrato/tipo (papel, estágio, SLA, paralelo, opcional) mantendo o padrão 3 estágios.
+- Tela de revisão com comentários consolidados, checklist, PDF comentado e assinatura eletrônica
+  (hash + usuário + IP + timestamp).
+- GRD 2.0: múltiplos destinatários, propósito, acknowledgment por link sem login, snapshot imutável,
+  capa PDF, ZIP, log de distribuição, substituídos.
+- Portal do cliente (caixa de entrada, revisão, ciência), e-mail transacional, SSE e webhooks com HMAC.
+
+**Gate:** documento → verificação → aprovação → GRD → acknowledgment → aprovação do cliente → R1; push.
+
+### Fase 5 — Inteligência Bramen (IA) (8–14 dias)
+- Gateway de IA agnóstico, feature flag por organização/contrato, log de custo, sem treino com dados do cliente.
+- Extração de carimbo/legenda com revisão humana; MDR inteligente; busca semântica com `pgvector`;
+  assistente RAG com citações; resumo de diferenças; pré-flight de GRD; consolidação de comentários;
+  copilot do portfólio com consultas seguras.
+- Evals e meta de acurácia para campos-chave.
+
+**Gate:** evals documentadas; teste de não-vazamento cross-tenant; degradação sem chave; push.
+
+### Fase 6 — White-label, colaboração e mobilidade (4–6 dias)
+- Branding por organização (logo, cor, slug, remetente), portal white-label, PWA, QR de verificação de
+  revisão vigente, onboarding wizard, colaboração em tempo real.
+
+### Fase 7 — Analytics e Planejamento (4–6 dias)
+- KPIs de ciclo, SLA, retrabalho, GRDs vencidas, portfólio por cliente; relatórios PDF/XLSX e envio agendado;
+  WorkPackage 2.0 com pesos de progresso.
+
+### Fase 8 — Comercialização e Operação (8–12 dias)
+- Landing page, signup/trial, billing (Pix/boleto/cartão), console SYSADMIN.
+- Observabilidade, backup/restore testado, LGPD/DPA, OpenAPI, worker Docker + DLQ.
+- Deploy staging/produção + CD.
+
+### Fase 9 — Piloto e go-to-market (contínua)
+- 3 consultorias design partners; onboarding assistido; métricas; ajustes; estudo de caso; validação de preço.
+
+## 3. Onde estamos agora
+
+**Fase 0 — concluída e aguardando push/CI.**
+Próximo passo: revisar o diff, criar a branch `feat/fase-0-fundacao`, commits por etapa e push.
+Depois do OK do usuário: merge na `main` e abrir `feat/fase-1-nucleo-multi-tenant`.
+
+## 4. Como retomar o contexto em uma nova sessão
+
+1. Leia `AGENTS.md` e este roadmap.
+2. Leia `05-DECISOES.md` para saber o que já foi decidido.
+3. Leia `03-ARQUITETURA-TENANT.md` antes de tocar em tenancy.
+4. Rode `git status`, `git log --oneline -10` e verifique a fase/etapa atual na seção 3.
+5. Rode os gates locais: `npm test`, `npx tsc --noEmit`, `cd ged-frontend && npm run lint && npm run build`.
+
+## 5. Backlog (não fazer agora)
+
+BIM/IFC federado, clash detection, BCF completo, assinatura ICP-Brasil, marketplace/plugins, app nativo
+offline, integração ERP/SAP, multi-região, digital twin, SSO corporativo.

@@ -1,13 +1,19 @@
-# GED Engenharia — Regras Permanentes de Engenharia (AGENTS.md)
+# Bramen Docs (Bramen Tech) — Regras Permanentes de Engenharia (AGENTS.md)
 
+> **NORTE VIGENTE (2026-12-14):** o produto agora é **Bramen Docs** (empresa **Bramen Tech**).
+> O roadmap e as decisões válidas estão em `docs/bramen/` — comece por
+> [`04-ROADMAP.md`](docs/bramen/04-ROADMAP.md) e [`05-DECISOES.md`](docs/bramen/05-DECISOES.md).
+> Qualquer plano anterior neste repositório (incluindo a tabela de Fases 01–14 mais abaixo e
+> `docs/roadmap/*`) é **histórico** e não deve ser seguido.
+>
 > **Documento vivo.** Atualizado a cada decisão arquitetural (ADR) e sprint review.
-> **Versão:** 1.0 — Baseado em Auditoria FASE 00 (2026-09-24)
+> **Versão:** 1.1 — Contexto Bramen Docs (2026-12-14); base histórica FASE 00 (2026-09-24)
 
 ---
 
 ## 1. Objetivo do Produto
 
-**GED Engenharia** é um SaaS B2B (EDMS/CDE) para gestão de documentos técnicos de engenharia multidisciplinar.
+**Bramen Docs** é um SaaS B2B (EDMS/CDE) da **Bramen Tech** para gestão de documentos técnicos de engenharia multidisciplinar. Cada consultoria assinante (organização) administra seus próprios clientes, projetos e contratos.
 
 **Proposta de valor:**
 - Workflow de aprovação rigoroso (3 estágios: Verificação → Coordenação → Cliente)
