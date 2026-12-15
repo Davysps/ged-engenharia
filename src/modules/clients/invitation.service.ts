@@ -10,6 +10,13 @@ export class ClientInvitationNotFoundError extends Error {
   }
 }
 
+export class InvitedClientNotFoundError extends Error {
+  constructor() {
+    super('Cliente não encontrado nesta organização.');
+    this.name = 'InvitedClientNotFoundError';
+  }
+}
+
 export class ClientInvitationExpiredError extends Error {
   constructor() {
     super('Convite expirado.');
@@ -94,18 +101,27 @@ export class ClientInvitationService {
       where: { id: clientId, organizationId },
       select: { id: true, nome: true, organizationId: true, organization: { select: { id: true, nome: true, slug: true } } },
     });
-    if (!client) throw new Error('Cliente não encontrado nesta organização.');
+    if (!client) throw new InvitedClientNotFoundError();
+
+    const normalizedEmail = input.email.trim().toLowerCase();
 
     // Verifica se o e-mail já é membro
     const existingMember = await prisma.clientMembership.findFirst({
-      where: { clientId, user: { email: input.email } },
+      where: { clientId, user: { email: normalizedEmail } },
       select: { userId: true },
     });
     if (existingMember) throw new ClientMemberAlreadyExistsError();
 
+    // Usuário interno da consultoria não pode ser convidado para o portal.
+    const internalUser = await prisma.user.findFirst({
+      where: { email: normalizedEmail, organizationMemberships: { some: {} } },
+      select: { id: true },
+    });
+    if (internalUser) throw new InternalUserCannotBeClientError();
+
     // Revoga convites pendentes anteriores para o mesmo e-mail/cliente
     await prisma.clientInvitation.updateMany({
-      where: { clientId, email: input.email, status: 'PENDING' },
+      where: { clientId, email: normalizedEmail, status: 'PENDING' },
       data: { status: 'REVOKED' },
     });
 
@@ -116,7 +132,7 @@ export class ClientInvitationService {
     const invitation = await prisma.clientInvitation.create({
       data: {
         clientId,
-        email: input.email.trim().toLowerCase(),
+        email: normalizedEmail,
         role: input.role ?? 'CLIENT_VIEWER',
         tokenHash,
         expiresAt,
@@ -133,7 +149,7 @@ export class ClientInvitationService {
       const mail = getMailProvider();
       // NoopMailProvider apenas loga; se for outro provedor, envia de verdade.
       if (mail.name !== 'noop') {
-        const message = this.buildInvitationMail(client.nome, client.organization.nome, input.email, inviteUrl);
+        const message = this.buildInvitationMail(client.nome, client.organization.nome, normalizedEmail, inviteUrl);
         await mail.send(message);
         emailSent = true;
       }

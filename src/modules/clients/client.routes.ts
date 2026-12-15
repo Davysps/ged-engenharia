@@ -11,6 +11,7 @@ import {
   updateClientMember,
   removeClientMember,
 } from './client.controller';
+import { createClientInvitation } from './invitation.controller';
 
 const router = Router();
 
@@ -35,5 +36,8 @@ router.get('/:id/members', listClientMembers);
 router.post('/:id/members', requireOrgAdmin, addClientMember);
 router.patch('/:id/members/:userId', requireOrgAdmin, updateClientMember);
 router.delete('/:id/members/:userId', requireOrgAdmin, removeClientMember);
+
+// Portal do cliente: convite por e-mail/link (1B)
+router.post('/:id/invitations', requireOrgAdmin, createClientInvitation);
 
 export default router;

@@ -52,6 +52,18 @@ export interface ClientMemberItem {
   user: { id: number; nome: string; email: string };
 }
 
+export interface CreatedInvitation {
+  invitation: {
+    id: number;
+    email: string;
+    role: ClientRole;
+    status: string;
+    expiresAt: string;
+  };
+  inviteUrl: string;
+  emailSent: boolean;
+}
+
 export const CLIENT_ROLE_LABELS: Record<ClientRole, string> = {
   CLIENT_ADMIN: 'Administrador do portal',
   CLIENT_REVIEWER: 'Revisor (aprova/reprova)',
@@ -126,5 +138,10 @@ export const clientService = {
 
   removeMember: async (clientId: number, userId: number) => {
     await api.delete(`/clients/${clientId}/members/${userId}`);
+  },
+
+  createInvitation: async (clientId: number, input: { email: string; role: ClientRole }) => {
+    const { data } = await api.post<CreatedInvitation>(`/clients/${clientId}/invitations`, input);
+    return data;
   },
 };

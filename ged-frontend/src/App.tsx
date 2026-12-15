@@ -3,6 +3,9 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { OrganizationProvider } from './contexts/OrganizationContext';
 import { LoginForm } from './features/auth/components/LoginForm';
+import { ForgotPasswordPage } from './features/auth/pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './features/auth/pages/ResetPasswordPage';
+import { AcceptInvitationPage } from './features/auth/pages/AcceptInvitationPage';
 import { Dashboard } from './features/contracts/components/Dashboard';
 import { ContractLayout } from './features/contracts/components/ContractLayout';
 import { DocumentList } from './features/documents/components/DocumentList';
@@ -40,6 +43,11 @@ function AppRoutes() {
         } 
       />
       
+      {/* Fase 1B: fluxos públicos de senha e convite do portal do cliente */}
+      <Route path="/esqueci-senha" element={<ForgotPasswordPage />} />
+      <Route path="/redefinir-senha/:token" element={<ResetPasswordPage />} />
+      <Route path="/convite/:token" element={<AcceptInvitationPage />} />
+
       <Route 
         path="/dashboard" 
         element={

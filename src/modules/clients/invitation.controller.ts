@@ -4,6 +4,7 @@ import type { AuthRequest } from '../../middlewares/auth.middleware';
 import {
   ClientInvitationService,
   ClientInvitationNotFoundError,
+  InvitedClientNotFoundError,
   ClientInvitationExpiredError,
   ClientInvitationAlreadyAcceptedError,
   ClientMemberAlreadyExistsError,
@@ -51,8 +52,16 @@ export const createClientInvitation = async (req: AuthRequest, res: Response): P
       ...result,
     });
   } catch (error) {
+    if (error instanceof InvitedClientNotFoundError) {
+      res.status(404).json({ error: error.message, code: 'CLIENT_NOT_FOUND' });
+      return;
+    }
     if (error instanceof ClientMemberAlreadyExistsError) {
       res.status(409).json({ error: error.message, code: 'CLIENT_MEMBER_ALREADY_EXISTS' });
+      return;
+    }
+    if (error instanceof InternalUserCannotBeClientError) {
+      res.status(409).json({ error: error.message, code: 'INTERNAL_USER_CANNOT_BE_CLIENT' });
       return;
     }
     console.error('[Clients] Erro ao criar convite:', error);

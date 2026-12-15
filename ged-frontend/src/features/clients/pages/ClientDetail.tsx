@@ -3,7 +3,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Building2,
   ChevronLeft,
+  Copy,
   FolderKanban,
+  MailPlus,
   Plus,
   Users,
   Trash2,
@@ -18,6 +20,7 @@ import {
   type ClientMemberItem,
   type ClientRole,
   type ContractListItem,
+  type CreatedInvitation,
 } from '../services/client.service';
 
 export function ClientDetail() {
@@ -46,6 +49,13 @@ export function ClientDetail() {
   const [memberError, setMemberError] = useState<string | null>(null);
   const [memberFeedback, setMemberFeedback] = useState<string | null>(null);
   const [isAddingMember, setIsAddingMember] = useState(false);
+
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<ClientRole>('CLIENT_VIEWER');
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteResult, setInviteResult] = useState<CreatedInvitation | null>(null);
+  const [isInviting, setIsInviting] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   // Carrega cliente, contratos e membros; setStates só ocorrem após o await
   // (exigência do React Compiler: nada de setState síncrono no corpo do efeito).
@@ -131,6 +141,44 @@ export function ClientDetail() {
       setMemberError(getApiErrorMessage(err, 'Não foi possível vincular o usuário.'));
     } finally {
       setIsAddingMember(false);
+    }
+  };
+
+  const handleCreateInvitation = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!client) return;
+
+    if (!inviteEmail.trim()) {
+      setInviteError('Informe o e-mail do convidado.');
+      return;
+    }
+
+    setIsInviting(true);
+    setInviteError(null);
+    setInviteResult(null);
+    setCopied(false);
+    try {
+      const result = await clientService.createInvitation(client.id, {
+        email: inviteEmail.trim(),
+        role: inviteRole,
+      });
+      setInviteResult(result);
+      setInviteEmail('');
+      setInviteRole('CLIENT_VIEWER');
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setInviteError(getApiErrorMessage(err, 'Não foi possível criar o convite.'));
+    } finally {
+      setIsInviting(false);
+    }
+  };
+
+  const handleCopyInviteUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setInviteError('Não foi possível copiar automaticamente. Copie o link manualmente.');
     }
   };
 
@@ -360,9 +408,98 @@ export function ClientDetail() {
 
           {isAdmin && (
             <form
+              onSubmit={handleCreateInvitation}
+              className="bg-white rounded-xl border border-gray-200 p-5 space-y-3"
+            >
+              <h3 className="text-sm font-semibold text-gray-800 flex items-center gap-2">
+                <MailPlus className="w-4 h-4 text-indigo-600" />
+                Convidar por e-mail
+              </h3>
+              <div>
+                <label
+                  htmlFor="invite-email"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  E-mail do convidado
+                </label>
+                <input
+                  id="invite-email"
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(event) => setInviteEmail(event.target.value)}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="contato@cliente.com"
+                  required
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="invite-role"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Papel no portal
+                </label>
+                <select
+                  id="invite-role"
+                  value={inviteRole}
+                  onChange={(event) => setInviteRole(event.target.value as ClientRole)}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {(Object.keys(CLIENT_ROLE_LABELS) as ClientRole[]).map((role) => (
+                    <option key={role} value={role}>
+                      {CLIENT_ROLE_LABELS[role]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {inviteError && <p className="text-sm text-red-600">{inviteError}</p>}
+
+              <button
+                type="submit"
+                disabled={isInviting}
+                className="w-full px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-lg text-sm font-medium transition"
+              >
+                {isInviting ? 'Gerando convite...' : 'Gerar convite'}
+              </button>
+
+              {inviteResult && (
+                <div className="p-3 bg-green-50 border border-green-100 rounded-lg space-y-2">
+                  <p className="text-xs text-green-800">
+                    Convite para <strong>{inviteResult.invitation.email}</strong> criado.
+                    {inviteResult.emailSent
+                      ? ' O e-mail foi enviado.'
+                      : ' O e-mail não foi enviado — compartilhe o link abaixo.'}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      value={inviteResult.inviteUrl}
+                      onFocus={(event) => event.currentTarget.select()}
+                      className="flex-1 px-2 py-1.5 border border-green-200 rounded-md text-[11px] text-gray-600 bg-white"
+                      aria-label="Link do convite"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleCopyInviteUrl(inviteResult.inviteUrl)}
+                      className="p-1.5 text-green-700 hover:bg-green-100 rounded-md transition"
+                      aria-label="Copiar link do convite"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {copied && <p className="text-[11px] text-green-700">Link copiado.</p>}
+                </div>
+              )}
+            </form>
+          )}
+
+          {isAdmin && (
+            <form
               onSubmit={handleAddMember}
               className="bg-white rounded-xl border border-gray-200 p-5 space-y-3"
             >
+              <h3 className="text-sm font-semibold text-gray-800">Vincular usuário existente</h3>
               <div>
                 <label
                   htmlFor="member-email"
@@ -380,7 +517,8 @@ export function ClientDetail() {
                   required
                 />
                 <p className="text-xs text-gray-400 mt-1">
-                  O usuário precisa já ter conta. O convite por e-mail chega na etapa 1B.
+                  Use quando a pessoa já tem conta no Bramen Docs. Para novos usuários, prefira o
+                  convite por e-mail acima.
                 </p>
               </div>
               <div>
