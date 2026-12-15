@@ -67,6 +67,14 @@ export function Dashboard() {
         <div className="flex items-center gap-4">
           <OrganizationSelector />
 
+          <Link
+            to="/clients"
+            className="flex items-center gap-2 px-4 py-2 text-blue-600 hover:bg-blue-50 font-medium rounded-lg transition"
+          >
+            <Building2 className="w-5 h-5" />
+            Clientes
+          </Link>
+
           <button
             onClick={logout}
             className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 font-medium rounded-lg transition"

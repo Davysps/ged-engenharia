@@ -12,6 +12,8 @@ import { TransmittalDashboard } from './features/transmittals/components/Transmi
 import { DashboardOperacional } from './features/dashboard/components/DashboardOperacional';
 import { ManagementHome } from './features/audit/pages/ManagementHome';
 import { PlanningHome } from './features/planning/pages/PlanningHome';
+import { ClientsHome } from './features/clients/pages/ClientsHome';
+import { ClientDetail } from './features/clients/pages/ClientDetail';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
 function PrivateRoute({ children }: { children: ReactNode }) {
@@ -45,6 +47,24 @@ function AppRoutes() {
             <Dashboard />
           </PrivateRoute>
         } 
+      />
+
+      {/* Fase 1A: Carteira de clientes da consultoria */}
+      <Route
+        path="/clients"
+        element={
+          <PrivateRoute>
+            <ClientsHome />
+          </PrivateRoute>
+        }
+      />
+      <Route
+        path="/clients/:clientId"
+        element={
+          <PrivateRoute>
+            <ClientDetail />
+          </PrivateRoute>
+        }
       />
       
       {/* ROTA PAE (ÉPICO 2): Área Exclusiva do Contrato */}
