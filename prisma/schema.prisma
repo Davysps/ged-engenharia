@@ -203,6 +203,7 @@ model Client {
   contracts      Contract[]
   projects       Project[]
   memberships    ClientMembership[]
+  invitations    ClientInvitation[]
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
@@ -223,6 +224,26 @@ model ClientMembership {
   @@unique([clientId, userId])
   @@index([userId])
   @@index([clientId])
+}
+
+// DEC-019: convite por link/token para o usuário externo entrar no portal do cliente.
+// O token em si nunca é armazenado — apenas o SHA-256 dele.
+model ClientInvitation {
+  id              Int              @id @default(autoincrement())
+  client          Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId        Int
+  email           String
+  role            ClientRole       @default(CLIENT_VIEWER)
+  tokenHash       String           @unique
+  status          InvitationStatus @default(PENDING)
+  expiresAt       DateTime
+  invitedByUserId Int?
+  acceptedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([clientId, email])
+  @@index([email])
 }
 
 // ÉPICO 9: Hierarquia Estrutural — Cliente > Projeto > Contrato

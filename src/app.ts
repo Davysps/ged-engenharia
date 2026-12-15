@@ -16,6 +16,7 @@ import auditRoutes from './modules/audit/audit.routes';
 import organizationRoutes from './modules/organizations/organization.routes';
 import clientRoutes from './modules/clients/client.routes';
 import contractRoutes from './modules/contracts/contract.routes';
+import invitationRoutes from './modules/clients/invitation.routes';
 
 dotenv.config();
 
@@ -119,6 +120,9 @@ export function createApp() {
 
   // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
   app.use('/contracts', contractRoutes);
+
+  // Convites públicos do portal do cliente (pré-visualização e aceite)
+  app.use('/invitations', invitationRoutes);
 
   return app;
 }
