@@ -17,6 +17,7 @@ import { ManagementHome } from './features/audit/pages/ManagementHome';
 import { PlanningHome } from './features/planning/pages/PlanningHome';
 import { ClientsHome } from './features/clients/pages/ClientsHome';
 import { ClientDetail } from './features/clients/pages/ClientDetail';
+import { PortalHome } from './features/portal/pages/PortalHome';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
 function PrivateRoute({ children }: { children: ReactNode }) {
@@ -27,7 +28,8 @@ function PrivateRoute({ children }: { children: ReactNode }) {
 
 // 2. Configuração das Rotas
 function AppRoutes() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  const homePath = user?.isClient ? '/portal' : '/dashboard';
 
   return (
     <Routes>
@@ -35,7 +37,7 @@ function AppRoutes() {
         path="/login" 
         element={
           // CORREÇÃO: O componente Navigate agora usa 'replace' para prevenir a falha de "Maximum update depth"
-          isAuthenticated ? <Navigate to="/dashboard" replace /> : (
+          isAuthenticated ? <Navigate to={homePath} replace /> : (
             <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
               <LoginForm />
             </div>
@@ -52,9 +54,19 @@ function AppRoutes() {
         path="/dashboard" 
         element={
           <PrivateRoute>
-            <Dashboard />
+            {user?.isClient ? <Navigate to="/portal" replace /> : <Dashboard />}
           </PrivateRoute>
         } 
+      />
+
+      {/* Fase 1B: portal do cliente externo (só contratos/clientes vinculados) */}
+      <Route
+        path="/portal"
+        element={
+          <PrivateRoute>
+            <PortalHome />
+          </PrivateRoute>
+        }
       />
 
       {/* Fase 1A: Carteira de clientes da consultoria */}

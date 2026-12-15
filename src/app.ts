@@ -17,6 +17,7 @@ import organizationRoutes from './modules/organizations/organization.routes';
 import clientRoutes from './modules/clients/client.routes';
 import contractRoutes from './modules/contracts/contract.routes';
 import invitationRoutes from './modules/clients/invitation.routes';
+import portalRoutes from './modules/portal/portal.routes';
 
 dotenv.config();
 
@@ -123,6 +124,7 @@ export function createApp() {
 
   // Convites públicos do portal do cliente (pré-visualização e aceite)
   app.use('/invitations', invitationRoutes);
+  app.use('/portal', portalRoutes);
 
   return app;
 }

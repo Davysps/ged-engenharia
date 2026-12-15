@@ -77,7 +77,7 @@ export function AcceptInvitationPage() {
       // ainda pode fazer login manualmente com a senha recém-definida.
       try {
         await login(preview.email, senha);
-        navigate('/dashboard', { replace: true });
+        navigate('/portal', { replace: true });
       } catch {
         // Mantém a tela de sucesso com o link para o login.
       }
