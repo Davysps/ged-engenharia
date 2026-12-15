@@ -1,6 +1,6 @@
 # Bramen Docs — Roadmap por Fases
 
-> **Documento vivo.** Última atualização: 2026-12-14.
+> **Documento vivo.** Última atualização: 2026-12-15.
 > Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
 > Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
 
@@ -58,10 +58,10 @@
 - Frontend: Clientes, detalhe do cliente com projetos, wizard de contrato.
 
 **1B — Portal, auth e RLS**
-- Convite de usuário do cliente e aceite; portal restrito ao `clientId`.
-- JWT RS256 + refresh token rotativo; logout revogável; reset de senha.
-- RLS em todas as tabelas tenant-scoped + role `NOBYPASSRLS` + `RLS_ENFORCEMENT`.
-- Testes negativos de isolamento.
+- [x] Convite de usuário do cliente e aceite; portal restrito ao `clientId`.
+- [x] JWT RS256 + refresh token rotativo; logout revogável; reset de senha.
+- [x] RLS em todas as tabelas tenant-scoped + script do role `NOBYPASSRLS`.
+- [x] Testes negativos de isolamento.
 
 **Gate:** consultoria A cria cliente → projeto → contrato → convida cliente → cliente vê só o seu contrato;
 consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
@@ -142,15 +142,39 @@ Etapa 1A.3 concluída: API `/contracts` (listar, criar, atualizar, membros) com 
 Etapa 1A.4 concluída: portal do cliente gerencia usuários existentes com `ClientRole`
 (`GET/POST/PATCH/DELETE /clients/:id/members`), recusa time interno e protege o último administrador.
 
-**Próximos passos (1A.5+):** telas de carteira de clientes/contratos no frontend, convite por e-mail e
-depois 1B (portal do cliente, RS256 + refresh token, RLS e testes negativos).
+Etapa 1B.1 concluída: autenticação endurecida — access token RS256 (15 min) com refresh token opaco de
+30 dias em cookie HttpOnly, rotação com detecção de replay, logout revogável, reset de senha com token de
+1 hora e resposta neutra contra enumeração de e-mails (DEC-020). Models `RefreshToken` e
+`PasswordResetToken` com migration validada em banco vazio; 68 testes na época.
 
-**Pendências conhecidas:**
+Etapa 1B.2 concluída: convite do portal por token opaco (SHA-256, 7 dias) com preview público e aceite que
+cria/vincula o usuário `isClient` e a `ClientMembership`; rotas `POST /clients/:id/invitations`,
+`GET /invitations/:token/preview`, `POST /invitations/:token/accept` (DEC-019). Frontend: página de aceite
+`/convite/:token`, esqueci/redefinir senha, link no login, renovação automática de sessão no axios e logout
+chamando a API.
+
+Etapa 1B.3 concluída: RLS por organização/contrato em 20 tabelas, políticas `WITH CHECK`, `AuditLog`
+append-only no banco e helper `withRlsContext`. A suíte `rls_policies` cria um role `NOBYPASSRLS` e comprova
+isolamento, bloqueio de gravação cross-tenant e imutabilidade do log (DEC-021). Script operacional do role
+`bramen_app`: `prisma/rls/app_role.sql`.
+
+Etapa 1B.4 concluída: portal mínimo do cliente (`GET /portal/contracts` + página `/portal`) listando apenas
+os contratos dos clientes vinculados e os documentos no estágio `CLIENTE`; login de cliente redireciona para
+o portal (DEC-022).
+
+**Status da Fase 1:** implementação concluída na branch `feat/fase-1-nucleo-multi-tenant`, suíte com 89 testes
+verdes, typecheck/lint/build limpos. Aguardando OK do usuário para merge na `main`.
+
+**Pendências conhecidas (não bloqueiam o merge da Fase 1):**
+- RLS em runtime: falta trocar o `DATABASE_URL` para o role `bramen_app` e propagar o contexto por transação
+  em todas as rotas/workers (pré-requisito do deploy de staging, DEC-021). Hoje a defesa ativa é a validação
+  server-side de membership; o SQL/role/testes de RLS já estão prontos.
 - `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.
-- Migrations agora reproduzem o schema em banco vazio; o banco de desenvolvimento segue com `db push`
-  até o baseline ser resolvido (documentado em `05-DECISOES.md`).
-- Testes ainda usam o banco de desenvolvimento por padrão local (`DATABASE_URL`); no CI usam
-  `DATABASE_URL_TEST` (Neon `ged_test`) ou o Postgres efêmero.
+- Migrations reproduzem o schema em banco vazio; o banco de desenvolvimento segue com `db push` +
+  `prisma db execute` do SQL de RLS (baseline documentado em `05-DECISOES.md`).
+- Testes usam o banco de desenvolvimento por padrão local (`DATABASE_URL`); no CI usam `DATABASE_URL_TEST`
+  (Neon `ged_test`) ou o Postgres efêmero.
+- Portal do cliente ainda é read-only; aprovação/ciência/GRD entram na Fase 4.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

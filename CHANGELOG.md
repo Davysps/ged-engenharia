@@ -17,6 +17,12 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 - 7 testes de integração novos para contratos (isolamento, código único, papéis e cota de usuários).
 - Portal do cliente (1A.4): `GET/POST/PATCH/DELETE /clients/:id/members` vincula usuários externos com `ClientRole`, promove `isClient`, recusa usuários do time interno (`CLIENT_MEMBER_IS_INTERNAL`) e protege o último administrador (`LAST_CLIENT_ADMIN`).
 - 5 testes de integração novos para o portal do cliente.
+- Autenticação endurecida (1B.1): access token RS256 de 15 minutos (HS256 apenas fora de produção ou com `JWT_ALLOW_HS256=true`), refresh token opaco de 30 dias com hash SHA-256, rotação por uso, cookie `bramen_refresh` HttpOnly e revogação total em caso de replay; `POST /auth/refresh`, `POST /auth/logout` revogável, `POST /auth/forgot-password` neutro e `POST /auth/reset-password` com token de 1 hora. Models `RefreshToken` e `PasswordResetToken` (migration `20261215120000_auth_tokens`).
+- Convite do portal por token opaco (1B.2): `POST /clients/:id/invitations` (guard `ORG_ADMIN`), `GET /invitations/:token/preview` e `POST /invitations/:token/accept`; banco guarda apenas SHA-256 do token, validade de 7 dias, convite pendente anterior revogado e vínculo automático de `ClientMembership`.
+- Frontend (1B.2): renovação automática de sessão no 401 com `withCredentials`, logout revogando no servidor, páginas `/esqueci-senha`, `/redefinir-senha/:token` e `/convite/:token`, e card de convite por e-mail com link copiável na tela do cliente.
+- RLS (1B.3): `20261215130000_rls_tenant_isolation` habilita `ROW LEVEL SECURITY` e políticas `tenant_isolation` em 20 tabelas tenant-scoped, lendo `app.organization_id`/`app.contract_id`; `AuditLog` fica append-only no banco por políticas restritivas; helper `withRlsContext` para workers/jobs e script `prisma/rls/app_role.sql` do role `bramen_app` (`NOBYPASSRLS`).
+- Portal mínimo do cliente (1B.4): `GET /portal/contracts` lista apenas clientes/contratos com `ClientMembership`, com contadores de documentos e pendências do cliente; página `/portal` para `isClient` e redirecionamento de login.
+- 25 testes de integração novos na 1B (auth/refresh/reset, convites, RLS e portal), total de 89 verdes.
 
 ### Fase 0 — Fundação do programa Bramen Docs
 

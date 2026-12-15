@@ -2,7 +2,7 @@
 
 > Formato inspirado em ADR. Toda decisão que muda arquitetura, produto ou processo entra aqui.
 > **Status:** `aceita` · `em avaliação` · `substituída`.
-> Última atualização: 2026-12-14.
+> Última atualização: 2026-12-15.
 
 ---
 
@@ -135,14 +135,6 @@
   tenant). O `organizationId` só vira claim do JWT quando o refresh token/RS256 entrar (Fase 1B), e o header
   permanece para troca de organização sem novo login.
 - **Consequência:** nenhuma rota pode confiar no header sem validação; RLS usa o id já validado no contexto.
-## DEC-017 — Contexto de organização validado por membership
-- **Data:** 2026-12-14
-- **Status:** aceita
-- **Decisão:** na Fase 1, a organização ativa continua vindo do header `x-organization-id`, mas **sempre
-  validada server-side** contra `OrganizationMembership` antes de qualquer query (middleware central de
-  tenant). O `organizationId` só vira claim do JWT quando o refresh token/RS256 entrar (Fase 1B), e o header
-  permanece para troca de organização sem novo login.
-- **Consequência:** nenhuma rota pode confiar no header sem validação; RLS usa o id já validado no contexto.
   Testes negativos de membership passam a ser obrigatórios em toda rota nova.
 
 ## DEC-018 — Convite do usuário do portal fica para a 1B
@@ -154,6 +146,61 @@
 - **Consequência:** nenhum usuário é criado com senha temporária "de mentira"; a API responde
   `USER_NOT_FOUND` para e-mails sem conta e a UI orienta o administrador. Usuário do time interno não pode
   ser vinculado ao portal (`CLIENT_MEMBER_IS_INTERNAL`).
+
+## DEC-019 — Convite do portal por token opaco (hash SHA-256)
+- **Data:** 2026-12-15
+- **Status:** aceita
+- **Decisão:** o convite do cliente é um token aleatório de 32 bytes enviado por link/e-mail; o banco guarda
+  apenas o SHA-256 (`ClientInvitation.tokenHash`). O link expira em 7 dias e só pode ser aceito uma vez.
+  Convites pendentes anteriores para o mesmo e-mail/cliente são revogados ao gerar um novo.
+- **Consequência:** vazamento do banco não permite aceitar convites; a resposta de criação devolve `inviteUrl`
+  para o administrador compartilhar quando o provedor de e-mail não estiver configurado (SES/noop).
+  A senha é criada no aceite (mínimo 12 caracteres, bcrypt cost 12) e o usuário é marcado como `isClient`.
+
+## DEC-020 — RS256 + refresh token rotativo e reset de senha
+- **Data:** 2026-12-15
+- **Status:** aceita
+- **Decisão:** access token **RS256 com 15 minutos** (`JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY`); refresh token
+  **opaco de 30 dias** guardado como SHA-256 (`RefreshToken`), enviado em cookie **HttpOnly** `bramen_refresh`
+  com `path=/auth`, `SameSite=Lax` e `Secure` em produção. Cada renovação rotaciona o refresh; reutilização de
+  um token já rotacionado revoga todas as sessões do usuário (detecção de replay). `POST /auth/logout` revoga
+  a sessão e limpa o cookie. `POST /auth/forgot-password` responde **202 neutro** (anti-enumeração) e
+  `POST /auth/reset-password` troca a senha, consome o token de 1 hora e revoga todas as sessões.
+- **Racional:** reduz a janela de um access token vazado, permite logout real e prepara JWKS/rotação de chaves
+  (Fase 8) sem novo modelo de dados.
+- **Consequência:** HS256 continua aceito apenas fora de produção (ou com `JWT_ALLOW_HS256=true`) para não
+  travar ambientes locais e suítes legadas; tokens antigos sem claim `type` seguem válidos no `verifyToken`
+  até expirarem. Em produção, a API **deve** subir com o par RSA configurado. O frontend usa
+  `withCredentials` e renova a sessão automaticamente no 401 (uma única renovação concorrente por vez).
+
+## DEC-021 — RLS como defesa final, ativação por role de aplicação
+- **Data:** 2026-12-15
+- **Status:** aceita (políticas e testes prontos; troca de role é passo de deploy)
+- **Decisão:** todas as tabelas com dado de tenant têm `ROW LEVEL SECURITY` e política `tenant_isolation`
+  lendo `app.organization_id` / `app.contract_id` via `current_setting(..., true)`; sem contexto, a query
+  retorna zero linhas. `AuditLog` recebe políticas **restritivas** que bloqueiam UPDATE/DELETE no banco.
+  O contexto é definido por transação (`set_config(..., true)` / `SET LOCAL`) por meio de
+  `src/lib/db/rls.ts`.
+- **Racional:** mesmo com um bug de aplicação, o banco não entrega dado cross-tenant. O dono do banco
+  (`neondb_owner` no Neon) tem `BYPASSRLS`, então a proteção efetiva depende de a API conectar com um role
+  próprio (`bramen_app`, `NOBYPASSRLS`, sem ownership) descrito em `prisma/rls/app_role.sql`.
+- **Consequência:** a suíte `rls_policies` cria um role de teste `NOBYPASSRLS`, aplica o mesmo SQL versionado
+  e comprova isolamento, bloqueio de INSERT cross-tenant e append-only do AuditLog. A troca do `DATABASE_URL`
+  para `bramen_app` exige antes: (a) middleware/rotas definindo o contexto por transação; (b) workers usando
+  `withRlsContext`; (c) caminho privilegiado para o bootstrap de login (leitura de `User`/memberships antes de
+  haver organização ativa). Esses três itens são pré-requisito do deploy de staging e estão no backlog da
+  Fase 3 — até lá, a proteção em runtime continua sendo a validação server-side de membership.
+
+## DEC-022 — Portal do cliente mínimo na Fase 1
+- **Data:** 2026-12-15
+- **Status:** aceita
+- **Decisão:** na Fase 1 o portal entrega apenas a visão read-only dos contratos dos clientes aos quais o
+  usuário tem `ClientMembership` (`GET /portal/contracts`) e a lista de documentos já no estágio `CLIENTE`
+  (`GET /projects/:id/documents`, filtrado no service). Aprovação do cliente, caixa de entrada, ciência de GRD
+  e download ficam para a Fase 4.
+- **Consequência:** usuário interno recebe 403 `PORTAL_ONLY_FOR_CLIENTS`; cliente sem vínculo recebe lista
+  vazia; login de `isClient` redireciona para `/portal`.
+
 
 ---
 
