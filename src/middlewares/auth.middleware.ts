@@ -197,6 +197,76 @@ export const requireDocumentMembership = (
 };
 
 /**
+ * Valida acesso a documento para usuários internos (ContractMembership)
+ * OU usuários do portal do cliente (ClientMembership no cliente dono do contrato).
+ * Usado em rotas de LEITURA (GET) que devem ser acessíveis ao portal do cliente.
+ */
+export const requireDocumentMembershipOrClient = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  if (!req.userId) {
+    res.status(401).json({ error: 'Usuário não autenticado.' });
+    return;
+  }
+
+  const rawDocumentId = req.params.id ?? req.params.documentId ?? req.query.documentId ?? (req.body as any)?.documentId;
+  const documentId = Number(rawDocumentId);
+  if (!Number.isInteger(documentId) || documentId <= 0) {
+    res.status(400).json({ error: 'documentId é obrigatório e deve ser válido.' });
+    return;
+  }
+
+  const userId = req.userId;
+
+  try {
+    // Busca documento + contract + clientId
+    const document = await prisma.document.findFirst({
+      where: { id: documentId },
+      select: {
+        contractId: true,
+        contract: { select: { clientId: true } },
+      },
+    });
+
+    if (!document) {
+      res.status(404).json({ error: 'Documento não encontrado.' });
+      return;
+    }
+
+    // Verifica se o usuário é cliente (portal)
+    const actor = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { isClient: true },
+    });
+
+    const isClient = actor?.isClient === true;
+
+    if (isClient) {
+      // Portal do cliente: valida ClientMembership no cliente dono do contrato
+      const clientMembership = await prisma.clientMembership.findFirst({
+        where: { clientId: document.contract.clientId, userId },
+        select: { role: true },
+      });
+      if (!clientMembership) {
+        res.status(403).json({ error: 'Acesso negado: você não é membro deste cliente.' });
+        return;
+      }
+      req.contractId = document.contractId;
+      req.contractRole = 'LEITOR' as any;
+      runWithTenant({ userId, contractId: document.contractId }, next);
+    } else {
+      // Usuário interno: valida ContractMembership
+      authorizeContractMembership(req, res, next, userId, document.contractId);
+    }
+  } catch (error) {
+    console.error('[GED Engenharia] Erro ao validar acesso ao documento (client ou contract).', error);
+    res.status(500).json({ error: 'Não foi possível validar o acesso ao documento.' });
+  }
+};
+
+/**
  * Valida se o usuário autenticado pertence à organização ativa (organizationId).
  */
 export const requireOrganizationMembership = async (

@@ -14,6 +14,7 @@ import {
   requireContractMembership,
   requireContractOrDocumentMembership,
   requireDocumentMembership,
+  requireDocumentMembershipOrClient,
   requireDocumentWriteRole,
   verifyToken,
 } from '../../middlewares/auth.middleware';
@@ -32,7 +33,8 @@ router.get('/export/mdr', verifyToken, requireContractMembership, exportMDR);
 
 // ÉPICO 8: Detalhamento de Documento (Single Source of Truth)
 // Retorna metadados, histórico de revisões, status OCR e relação de Transmittals
-router.get('/:id', verifyToken, requireDocumentMembership, getDocumentById);
+// Portal do cliente usa requireDocumentMembershipOrClient (permite ClientMembership)
+router.get('/:id', verifyToken, requireDocumentMembershipOrClient, getDocumentById);
 
 // Endpoint que recebe os metadados do form (JSON) e a fileKey do arquivo
 // já enviado ao S3 (Documento Novo R0) — FASE 2: sem multipart/multer.

@@ -1,7 +1,7 @@
 import { Prisma, ApprovalStage } from '@prisma/client';
 import { prisma } from '../../prisma';
 import * as XLSX from 'xlsx';
-import type { ContractRole } from '@prisma/client';
+import type { ContractRole, ClientRole } from '@prisma/client';
 import type { DocumentListQueryInput } from './document.schemas';
 
 /**
@@ -42,28 +42,48 @@ export class DocumentService {
     options?: DocumentVisibilityOptions
   ) {
     // ── 1. VERIFICAÇÃO DE RBAC / ISOLAMENTO MULTI-TENANT ──────────────
-    const membership = await prisma.contractMembership.findUnique({
-      where: {
-        userId_contractId: { userId, contractId },
-      },
-      select: { role: true },
-    });
+    const isClient = options?.isClient === true;
 
-    if (!membership) {
-      const error = new Error('Acesso negado: usuário não é membro deste contrato.');
-      (error as any).code = 'ACCESS_DENIED';
-      throw error;
+    if (isClient) {
+      // Portal do cliente: valida ClientMembership no cliente dono do contrato
+      const contract = await prisma.contract.findUnique({
+        where: { id: contractId },
+        select: { clientId: true },
+      });
+      if (!contract) {
+        const error = new Error('Contrato não encontrado.');
+        (error as any).code = 'ACCESS_DENIED';
+        throw error;
+      }
+
+      const clientMembership = await prisma.clientMembership.findFirst({
+        where: { clientId: contract.clientId, userId },
+        select: { role: true },
+      });
+      if (!clientMembership) {
+        const error = new Error('Acesso negado: usuário não é membro deste cliente.');
+        (error as any).code = 'ACCESS_DENIED';
+        throw error;
+      }
+    } else {
+      // Usuário interno: valida ContractMembership
+      const membership = await prisma.contractMembership.findUnique({
+        where: {
+          userId_contractId: { userId, contractId },
+        },
+        select: { role: true },
+      });
+
+      if (!membership) {
+        const error = new Error('Acesso negado: usuário não é membro deste contrato.');
+        (error as any).code = 'ACCESS_DENIED';
+        throw error;
+      }
     }
 
     // ── 2. MONTA O `where` DO PRISMA COM OS FILTROS DE BUSCA AVANÇADA ─
     const where: Record<string, unknown> = { contractId };
 
-    // ── PATCH 10.4: ISOLAMENTO DO PORTAL DO CLIENTE ─────────────────────
-    // PREMISSA MÁXIMA: o Cliente é "cego" para os processos internos.
-    // Se o requisitante for isClient, só retorna documentos que já chegaram
-    // ao estágio CLIENTE (ou seja, que foram emitidos via GRD). Documentos
-    // em elaboração/verificação/aprovação interna NUNCA aparecem na listagem.
-    const isClient = options?.isClient === true;
     if (isClient) {
       where.revisions = {
         some: {
@@ -126,15 +146,40 @@ export class DocumentService {
     // ── PATCH 10.4: ISOLAMENTO DO PORTAL DO CLIENTE ─────────────────────
     const isClient = options?.isClient === true;
 
+    // ── VALIDAÇÃO DE ACESSO (Fase 1B: Portal do Cliente via ClientMembership) ──
+    // O documento pertence a um Contract, que pertence a um Client.
+    // Usuários internos validam via ContractMembership; usuários do portal
+    // (isClient) validam via ClientMembership no cliente dono do contrato.
+    const contractRef = await prisma.document.findUnique({
+      where: { id: documentId },
+      select: { contractId: true, contract: { select: { clientId: true } } },
+    });
+
+    if (!contractRef) {
+      return null;
+    }
+
+    if (isClient) {
+      const clientMembership = await prisma.clientMembership.findFirst({
+        where: { clientId: contractRef.contract.clientId, userId },
+        select: { role: true },
+      });
+      if (!clientMembership) {
+        return null;
+      }
+    } else {
+      const contractMembership = await prisma.contractMembership.findUnique({
+        where: { userId_contractId: { userId, contractId: contractRef.contractId } },
+        select: { role: true },
+      });
+      if (!contractMembership) {
+        return null;
+      }
+    }
+
     const document = await prisma.document.findUnique({
       where: {
         id: documentId,
-        // Filtragem multi-tenant: apenas membros do contrato veem o documento
-        contract: {
-          memberships: {
-            some: { userId: userId },
-          },
-        },
         // PREMISSA MÁXIMA (PATCH 10.4): o Cliente só acessa documentos que
         // chegaram ao estágio CLIENTE. Documentos ainda em ciclo interno
         // (elaboração/verificação/aprovação) retornam null → 403 no controller.
@@ -205,20 +250,28 @@ export class DocumentService {
       }));
     }
 
-    // Busca a role específica do usuário neste contrato para RBAC no frontend
-    const membership = await prisma.contractMembership.findUnique({
-      where: {
-        userId_contractId: {
-          userId: userId,
-          contractId: document.contractId,
-        },
-      },
-      select: { role: true },
-    });
+    // Busca a role específica do usuário (contrato para internos, cliente para portal)
+    // para RBAC no frontend. `userRole` permanece ContractRole|null (internos);
+    // portal do cliente recebe `clientRole` separado.
+    const membership = isClient
+      ? await prisma.clientMembership.findFirst({
+          where: { clientId: document.contract.clientId, userId },
+          select: { role: true },
+        })
+      : await prisma.contractMembership.findUnique({
+          where: {
+            userId_contractId: {
+              userId: userId,
+              contractId: document.contractId,
+            },
+          },
+          select: { role: true },
+        });
 
     return {
       ...document,
-      userRole: (membership?.role ?? null) as ContractRole | null,
+      userRole: isClient ? null : ((membership?.role ?? null) as ContractRole | null),
+      clientRole: isClient ? ((membership?.role ?? null) as ClientRole | null) : null,
     };
   }
 
