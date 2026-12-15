@@ -14,6 +14,10 @@ import planningRoutes from './modules/planning/planning.routes';
 import timesheetRoutes from './modules/timesheets/timesheet.routes';
 import auditRoutes from './modules/audit/audit.routes';
 import organizationRoutes from './modules/organizations/organization.routes';
+import clientRoutes from './modules/clients/client.routes';
+import contractRoutes from './modules/contracts/contract.routes';
+import invitationRoutes from './modules/clients/invitation.routes';
+import portalRoutes from './modules/portal/portal.routes';
 
 dotenv.config();
 
@@ -111,6 +115,16 @@ export function createApp() {
 
   // ADR-009: Gestão de Organizações Assinantes (Tenant SaaS)
   app.use('/organizations', organizationRoutes);
+
+  // Fase 1A: Carteira de clientes da consultoria (organization-scoped)
+  app.use('/clients', clientRoutes);
+
+  // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
+  app.use('/contracts', contractRoutes);
+
+  // Convites públicos do portal do cliente (pré-visualização e aceite)
+  app.use('/invitations', invitationRoutes);
+  app.use('/portal', portalRoutes);
 
   return app;
 }

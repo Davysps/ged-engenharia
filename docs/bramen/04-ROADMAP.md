@@ -1,6 +1,6 @@
 # Bramen Docs — Roadmap por Fases
 
-> **Documento vivo.** Última atualização: 2026-12-14.
+> **Documento vivo.** Última atualização: 2026-12-15.
 > Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
 > Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
 
@@ -22,7 +22,7 @@
 | Fase | Nome | Status | Branch |
 |---|---|---|---|
 | 0 | Fundação do programa Bramen Docs | **EM ANDAMENTO** | `feat/fase-0-fundacao` |
-| 1 | Núcleo multi-tenant da consultoria | Não iniciada | — |
+| 1 | Núcleo multi-tenant da consultoria | **EM ANDAMENTO** | `feat/fase-1-nucleo-multi-tenant` |
 | 2 | Design System & Experiência Bramen | Não iniciada | — |
 | 3 | Document Control 2.0 | Não iniciada | — |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | Não iniciada | — |
@@ -58,10 +58,10 @@
 - Frontend: Clientes, detalhe do cliente com projetos, wizard de contrato.
 
 **1B — Portal, auth e RLS**
-- Convite de usuário do cliente e aceite; portal restrito ao `clientId`.
-- JWT RS256 + refresh token rotativo; logout revogável; reset de senha.
-- RLS em todas as tabelas tenant-scoped + role `NOBYPASSRLS` + `RLS_ENFORCEMENT`.
-- Testes negativos de isolamento.
+- [x] Convite de usuário do cliente e aceite; portal restrito ao `clientId`.
+- [x] JWT RS256 + refresh token rotativo; logout revogável; reset de senha.
+- [x] RLS em todas as tabelas tenant-scoped + script do role `NOBYPASSRLS`.
+- [x] Testes negativos de isolamento.
 
 **Gate:** consultoria A cria cliente → projeto → contrato → convida cliente → cliente vê só o seu contrato;
 consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
@@ -124,19 +124,57 @@ consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
 
 ## 3. Onde estamos agora
 
-**Fase 0 — concluída em 2026-12-14, aguardando OK do usuário para merge na `main`.**
-Branch `feat/fase-0-fundacao` com CI verde (backend: typecheck + 24 testes de integração; frontend: lint 0 erros + build).
+**Fase 0 — concluída e mergeada na `main`** (CI verde, marca Bramen Docs aplicada, higiene feita).
 
-**Decisões/observações abertas para o usuário:**
-- (a) ✅ `DATABASE_URL_TEST` configurado: banco Neon `ged_test` (branch principal, host direto) e secret
-  cadastrado no GitHub; o CI usa esse banco. Enquanto o secret não existir em outro ambiente, o fallback é o
-  Postgres 16 efêmero do runner.
-- (b) ✅ `arquitetura.md` e `uploads/GED-1782266718445-932525807.pdf` movidos para `.local/` e removidos do índice.
-- (c) Migrations Prisma ainda têm drift (`Organization`, `Plan`, `Subscription`, `OrganizationInvitation`,
-  `ClientMembership` sem migration própria); o CI usa `prisma db push` no banco de teste. Resolver na Fase 1.
+**Fase 1 — em andamento na branch `feat/fase-1-nucleo-multi-tenant`.**
+Etapa 1A.1 concluída: schema com `Client.organizationId` obrigatório, `ClientMembership`/`ClientRole`,
+`ContractRole.DOC_CONTROL`, `Organization.branding/settings` e limites de plano por cliente/usuário;
+migration catch-up validada em banco vazio; backfill idempotente executado no banco atual (11 memberships,
+8 clientes vinculados); CI ganhou o job `Migrations (banco vazio)`.
 
-**Próximo passo:** após OK, merge `feat/fase-0-fundacao` → `main` e abrir `feat/fase-1-nucleo-multi-tenant`
-(responder antes às dúvidas da Fase 1: provedor de e-mail, dados legados, claim de organização no JWT).
+Etapa 1A.2 concluída: API `/clients` (listar, detalhar, criar, renomear) com organização validada por
+`OrganizationMembership`, escrita restrita a `ORG_ADMIN`, cota de clientes ativos do plano e CNPJ único;
+8 testes de integração cobrindo isolamento entre organizações, membership negado e limite do plano.
+
+Etapa 1A.3 concluída: API `/contracts` (listar, criar, atualizar, membros) com isolamento por
+`client.organizationId`, criador como `GESTOR`, vínculo por e-mail e cota de usuários internos; 7 testes novos.
+
+Etapa 1A.4 concluída: portal do cliente gerencia usuários existentes com `ClientRole`
+(`GET/POST/PATCH/DELETE /clients/:id/members`), recusa time interno e protege o último administrador.
+
+Etapa 1B.1 concluída: autenticação endurecida — access token RS256 (15 min) com refresh token opaco de
+30 dias em cookie HttpOnly, rotação com detecção de replay, logout revogável, reset de senha com token de
+1 hora e resposta neutra contra enumeração de e-mails (DEC-020). Models `RefreshToken` e
+`PasswordResetToken` com migration validada em banco vazio; 68 testes na época.
+
+Etapa 1B.2 concluída: convite do portal por token opaco (SHA-256, 7 dias) com preview público e aceite que
+cria/vincula o usuário `isClient` e a `ClientMembership`; rotas `POST /clients/:id/invitations`,
+`GET /invitations/:token/preview`, `POST /invitations/:token/accept` (DEC-019). Frontend: página de aceite
+`/convite/:token`, esqueci/redefinir senha, link no login, renovação automática de sessão no axios e logout
+chamando a API.
+
+Etapa 1B.3 concluída: RLS por organização/contrato em 20 tabelas, políticas `WITH CHECK`, `AuditLog`
+append-only no banco e helper `withRlsContext`. A suíte `rls_policies` cria um role `NOBYPASSRLS` e comprova
+isolamento, bloqueio de gravação cross-tenant e imutabilidade do log (DEC-021). Script operacional do role
+`bramen_app`: `prisma/rls/app_role.sql`.
+
+Etapa 1B.4 concluída: portal mínimo do cliente (`GET /portal/contracts` + página `/portal`) listando apenas
+os contratos dos clientes vinculados e os documentos no estágio `CLIENTE`; login de cliente redireciona para
+o portal (DEC-022).
+
+**Status da Fase 1:** implementação concluída na branch `feat/fase-1-nucleo-multi-tenant`, suíte com 89 testes
+verdes, typecheck/lint/build limpos. Aguardando OK do usuário para merge na `main`.
+
+**Pendências conhecidas (não bloqueiam o merge da Fase 1):**
+- RLS em runtime: falta trocar o `DATABASE_URL` para o role `bramen_app` e propagar o contexto por transação
+  em todas as rotas/workers (pré-requisito do deploy de staging, DEC-021). Hoje a defesa ativa é a validação
+  server-side de membership; o SQL/role/testes de RLS já estão prontos.
+- `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.
+- Migrations reproduzem o schema em banco vazio; o banco de desenvolvimento segue com `db push` +
+  `prisma db execute` do SQL de RLS (baseline documentado em `05-DECISOES.md`).
+- Testes usam o banco de desenvolvimento por padrão local (`DATABASE_URL`); no CI usam `DATABASE_URL_TEST`
+  (Neon `ged_test`) ou o Postgres efêmero.
+- Portal do cliente ainda é read-only; aprovação/ciência/GRD entram na Fase 4.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

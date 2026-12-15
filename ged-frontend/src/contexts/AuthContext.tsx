@@ -16,7 +16,7 @@ interface AuthContextData {
   user: User | null;
   isAuthenticated: boolean;
   login: (email: string, senha: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextData>({} as AuthContextData);
@@ -30,6 +30,11 @@ function readStoredUser(): User | null {
   } catch {
     return null;
   }
+}
+
+function clearLocalSession(): void {
+  localStorage.removeItem('@GED:token');
+  localStorage.removeItem('@GED:user');
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -47,10 +52,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(loggedUser);
   };
 
-  const logout = () => {
-    localStorage.removeItem('@GED:token');
-    localStorage.removeItem('@GED:user');
-    setUser(null);
+  /**
+   * Encerra a sessão no servidor (revoga o refresh token) e limpa o estado
+   * local. A limpeza local acontece mesmo se a chamada falhar, para não deixar
+   * o usuário preso numa sessão inválida.
+   */
+  const logout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch (error) {
+      console.warn('[Auth] Falha ao revogar a sessão no servidor:', error);
+    } finally {
+      clearLocalSession();
+      setUser(null);
+    }
   };
 
   return (

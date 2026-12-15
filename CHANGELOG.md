@@ -4,6 +4,26 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 
 ## Não lançado
 
+### Fase 1 — Núcleo multi-tenant (em andamento)
+
+- Schema: `Client.organizationId` obrigatório; `ClientMembership` + `ClientRole` (portal do cliente); `ContractRole.DOC_CONTROL`; `Organization.branding/settings`; `Plan.maxActiveClients`/`maxInternalUsers` (limites antigos mantidos como legado).
+- Migration catch-up `20261214120000_bramen_fase1_tenant_core` que reproduz o schema completo em banco vazio (inclui `Organization`, `Plan`, `Subscription`, `OrganizationMembership`, `OrganizationInvitation` que estavam sem migration).
+- Backfill idempotente `prisma/backfill/fase1-tenant-backfill.ts` (`npm run backfill:fase1`): organização raiz, vínculo dos clientes legados, memberships e planos base.
+- CI: novo job `Migrations (banco vazio)` roda `prisma migrate deploy` + `migrate status` em Postgres efêmero.
+- Seed atualizado para criar organização, plano, assinatura e vínculos de portal do cliente; teste de auditoria agora limpa os dados que cria.
+- API `GET/POST/PATCH /clients` (1A.2): carteira de clientes sempre resolvida pela organização validada no header `x-organization-id`; escrita restrita a `ORG_ADMIN`; cota de clientes ativos do plano aplicada no servidor (`CLIENT_QUOTA_EXCEEDED`); CNPJ duplicado rejeitado (`CNPJ_ALREADY_EXISTS`); `OrganizationRole` exposto em `req.organizationRole`.
+- 8 testes de integração novos provando isolamento entre organizações, bloqueio de membership e cota de plano.
+- API `GET/POST/PATCH /contracts` e gestão de membros (`1A.3`): contratos resolvidos por `client.organizationId`, criador vira `GESTOR`; membro comum só enxerga contratos em que participa; vínculo por e-mail cria `OrganizationMembership` respeitando a cota de usuários internos (`INTERNAL_USER_QUOTA_EXCEEDED`); remoção do último gestor bloqueada (`LAST_CONTRACT_MANAGER`).
+- 7 testes de integração novos para contratos (isolamento, código único, papéis e cota de usuários).
+- Portal do cliente (1A.4): `GET/POST/PATCH/DELETE /clients/:id/members` vincula usuários externos com `ClientRole`, promove `isClient`, recusa usuários do time interno (`CLIENT_MEMBER_IS_INTERNAL`) e protege o último administrador (`LAST_CLIENT_ADMIN`).
+- 5 testes de integração novos para o portal do cliente.
+- Autenticação endurecida (1B.1): access token RS256 de 15 minutos (HS256 apenas fora de produção ou com `JWT_ALLOW_HS256=true`), refresh token opaco de 30 dias com hash SHA-256, rotação por uso, cookie `bramen_refresh` HttpOnly e revogação total em caso de replay; `POST /auth/refresh`, `POST /auth/logout` revogável, `POST /auth/forgot-password` neutro e `POST /auth/reset-password` com token de 1 hora. Models `RefreshToken` e `PasswordResetToken` (migration `20261215120000_auth_tokens`).
+- Convite do portal por token opaco (1B.2): `POST /clients/:id/invitations` (guard `ORG_ADMIN`), `GET /invitations/:token/preview` e `POST /invitations/:token/accept`; banco guarda apenas SHA-256 do token, validade de 7 dias, convite pendente anterior revogado e vínculo automático de `ClientMembership`.
+- Frontend (1B.2): renovação automática de sessão no 401 com `withCredentials`, logout revogando no servidor, páginas `/esqueci-senha`, `/redefinir-senha/:token` e `/convite/:token`, e card de convite por e-mail com link copiável na tela do cliente.
+- RLS (1B.3): `20261215130000_rls_tenant_isolation` habilita `ROW LEVEL SECURITY` e políticas `tenant_isolation` em 20 tabelas tenant-scoped, lendo `app.organization_id`/`app.contract_id`; `AuditLog` fica append-only no banco por políticas restritivas; helper `withRlsContext` para workers/jobs e script `prisma/rls/app_role.sql` do role `bramen_app` (`NOBYPASSRLS`).
+- Portal mínimo do cliente (1B.4): `GET /portal/contracts` lista apenas clientes/contratos com `ClientMembership`, com contadores de documentos e pendências do cliente; página `/portal` para `isClient` e redirecionamento de login.
+- 25 testes de integração novos na 1B (auth/refresh/reset, convites, RLS e portal), total de 89 verdes.
+
 ### Fase 0 — Fundação do programa Bramen Docs
 
 - Criar documentação viva em `docs/bramen/` (visão, mercado, arquitetura de tenancy, roadmap e decisões) e `README.md`.

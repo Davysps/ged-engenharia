@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt, { JwtPayload } from 'jsonwebtoken';
-import type { ContractRole } from '@prisma/client';
+import type { ContractRole, OrganizationRole } from '@prisma/client';
 import { prisma } from '../prisma';
 import { runWithTenant } from '../lib/tenantContext';
+import { verifyAccessToken } from '../lib/auth/tokens';
 
 // Estendendo o Request do Express para incluir o ID do usuário logado
 // e o contractId/organizationId (tenants) ativos na requisição.
@@ -11,6 +11,7 @@ export interface AuthRequest extends Request {
   contractId?: number;
   contractRole?: ContractRole;
   organizationId?: number;
+  organizationRole?: OrganizationRole;
 }
 
 /**
@@ -65,17 +66,9 @@ export const verifyToken = (req: AuthRequest, res: Response, next: NextFunction)
     return;
   }
 
-  // 2. Validação estrita da variável de ambiente
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    console.error('[GED Engenharia] FATAL: JWT_SECRET não está configurado no arquivo .env');
-    res.status(500).json({ error: 'Erro interno de configuração do servidor.' });
-    return;
-  }
-
+  // 2. Verificação de assinatura (RS256; HS256 apenas dev/test) e tipo do token
   try {
-    // 3. Utilizamos o tipo oficial JwtPayload fornecido pela própria biblioteca
-    const decoded = jwt.verify(token, secret) as JwtPayload;
+    const decoded = verifyAccessToken(token);
 
     // 4. Garantimos que o userId existe dentro do payload antes de atribuir
     if (decoded && decoded.userId) {
@@ -104,6 +97,11 @@ export const verifyToken = (req: AuthRequest, res: Response, next: NextFunction)
       res.status(401).json({ error: 'Token malformado: informações de usuário ausentes.' });
     }
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Configuração de JWT')) {
+      console.error('[GED Engenharia] FATAL: configuração de JWT ausente.', error.message);
+      res.status(500).json({ error: 'Erro interno de configuração do servidor.' });
+      return;
+    }
     res.status(401).json({ error: 'Token inválido ou expirado.' });
   }
 };
@@ -196,6 +194,76 @@ export const requireDocumentMembership = (
 };
 
 /**
+ * Valida acesso a documento para usuários internos (ContractMembership)
+ * OU usuários do portal do cliente (ClientMembership no cliente dono do contrato).
+ * Usado em rotas de LEITURA (GET) que devem ser acessíveis ao portal do cliente.
+ */
+export const requireDocumentMembershipOrClient = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  if (!req.userId) {
+    res.status(401).json({ error: 'Usuário não autenticado.' });
+    return;
+  }
+
+  const rawDocumentId = req.params.id ?? req.params.documentId ?? req.query.documentId ?? (req.body as any)?.documentId;
+  const documentId = Number(rawDocumentId);
+  if (!Number.isInteger(documentId) || documentId <= 0) {
+    res.status(400).json({ error: 'documentId é obrigatório e deve ser válido.' });
+    return;
+  }
+
+  const userId = req.userId;
+
+  try {
+    // Busca documento + contract + clientId
+    const document = await prisma.document.findFirst({
+      where: { id: documentId },
+      select: {
+        contractId: true,
+        contract: { select: { clientId: true } },
+      },
+    });
+
+    if (!document) {
+      res.status(404).json({ error: 'Documento não encontrado.' });
+      return;
+    }
+
+    // Verifica se o usuário é cliente (portal)
+    const actor = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { isClient: true },
+    });
+
+    const isClient = actor?.isClient === true;
+
+    if (isClient) {
+      // Portal do cliente: valida ClientMembership no cliente dono do contrato
+      const clientMembership = await prisma.clientMembership.findFirst({
+        where: { clientId: document.contract.clientId, userId },
+        select: { role: true },
+      });
+      if (!clientMembership) {
+        res.status(403).json({ error: 'Acesso negado: você não é membro deste cliente.' });
+        return;
+      }
+      req.contractId = document.contractId;
+      req.contractRole = 'LEITOR' as any;
+      runWithTenant({ userId, contractId: document.contractId }, next);
+    } else {
+      // Usuário interno: valida ContractMembership
+      authorizeContractMembership(req, res, next, userId, document.contractId);
+    }
+  } catch (error) {
+    console.error('[GED Engenharia] Erro ao validar acesso ao documento (client ou contract).', error);
+    res.status(500).json({ error: 'Não foi possível validar o acesso ao documento.' });
+  }
+};
+
+/**
  * Valida se o usuário autenticado pertence à organização ativa (organizationId).
  */
 export const requireOrganizationMembership = async (
@@ -227,6 +295,7 @@ export const requireOrganizationMembership = async (
       return;
     }
 
+    req.organizationRole = membership.role;
     next();
   } catch (error) {
     console.error('[Auth] Erro ao validar membership na organização:', error);

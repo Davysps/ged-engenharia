@@ -77,10 +77,54 @@ jobs:
       - name: Testes de integração
         run: npm test
 
+  migrations:
+    name: Migrations (banco vazio)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ged_migrate_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ged_migrate_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ged_migrate_ci?schema=public
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Gerar Prisma Client
+        run: npx prisma generate
+
+      - name: Aplicar migrations do zero
+        run: npx prisma migrate deploy
+
+      - name: Conferir status das migrations
+        run: npx prisma migrate status
+
   frontend:
     name: Frontend (lint + build)
     runs-on: ubuntu-latest
-
     defaults:
       run:
         working-directory: ged-frontend

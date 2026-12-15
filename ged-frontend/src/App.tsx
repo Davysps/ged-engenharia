@@ -3,6 +3,9 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { OrganizationProvider } from './contexts/OrganizationContext';
 import { LoginForm } from './features/auth/components/LoginForm';
+import { ForgotPasswordPage } from './features/auth/pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './features/auth/pages/ResetPasswordPage';
+import { AcceptInvitationPage } from './features/auth/pages/AcceptInvitationPage';
 import { Dashboard } from './features/contracts/components/Dashboard';
 import { ContractLayout } from './features/contracts/components/ContractLayout';
 import { DocumentList } from './features/documents/components/DocumentList';
@@ -12,6 +15,9 @@ import { TransmittalDashboard } from './features/transmittals/components/Transmi
 import { DashboardOperacional } from './features/dashboard/components/DashboardOperacional';
 import { ManagementHome } from './features/audit/pages/ManagementHome';
 import { PlanningHome } from './features/planning/pages/PlanningHome';
+import { ClientsHome } from './features/clients/pages/ClientsHome';
+import { ClientDetail } from './features/clients/pages/ClientDetail';
+import { PortalHome } from './features/portal/pages/PortalHome';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
 function PrivateRoute({ children }: { children: ReactNode }) {
@@ -20,9 +26,17 @@ function PrivateRoute({ children }: { children: ReactNode }) {
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 }
 
+// 1.1 Rotas internas da consultoria: o ator externo (portal) nunca entra aqui.
+function InternalRoute({ children }: { children: ReactNode }) {
+  const { isAuthenticated, user } = useAuth();
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  return user?.isClient ? <Navigate to="/portal" replace /> : <>{children}</>;
+}
+
 // 2. Configuração das Rotas
 function AppRoutes() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  const homePath = user?.isClient ? '/portal' : '/dashboard';
 
   return (
     <Routes>
@@ -30,7 +44,7 @@ function AppRoutes() {
         path="/login" 
         element={
           // CORREÇÃO: O componente Navigate agora usa 'replace' para prevenir a falha de "Maximum update depth"
-          isAuthenticated ? <Navigate to="/dashboard" replace /> : (
+          isAuthenticated ? <Navigate to={homePath} replace /> : (
             <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
               <LoginForm />
             </div>
@@ -38,22 +52,55 @@ function AppRoutes() {
         } 
       />
       
+      {/* Fase 1B: fluxos públicos de senha e convite do portal do cliente */}
+      <Route path="/esqueci-senha" element={<ForgotPasswordPage />} />
+      <Route path="/redefinir-senha/:token" element={<ResetPasswordPage />} />
+      <Route path="/convite/:token" element={<AcceptInvitationPage />} />
+
       <Route 
         path="/dashboard" 
         element={
           <PrivateRoute>
-            <Dashboard />
+            {user?.isClient ? <Navigate to="/portal" replace /> : <Dashboard />}
           </PrivateRoute>
         } 
+      />
+
+      {/* Fase 1B: portal do cliente externo (só contratos/clientes vinculados) */}
+      <Route
+        path="/portal"
+        element={
+          <PrivateRoute>
+            <PortalHome />
+          </PrivateRoute>
+        }
+      />
+
+      {/* Fase 1A: Carteira de clientes da consultoria */}
+      <Route
+        path="/clients"
+        element={
+          <InternalRoute>
+            <ClientsHome />
+          </InternalRoute>
+        }
+      />
+      <Route
+        path="/clients/:clientId"
+        element={
+          <InternalRoute>
+            <ClientDetail />
+          </InternalRoute>
+        }
       />
       
       {/* ROTA PAE (ÉPICO 2): Área Exclusiva do Contrato */}
       <Route 
         path="/contracts/:contractId" 
         element={
-          <PrivateRoute>
+          <InternalRoute>
             <ContractLayout />
-          </PrivateRoute>
+          </InternalRoute>
         }
       >
         {/* Dashboard Operacional substitui o placeholder "Em desenvolvimento" */}

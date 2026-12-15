@@ -6,7 +6,8 @@
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "migrate:legacy-passwords": "ts-node --transpile-only scripts/migrate-legacy-passwords.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "backfill:fase1": "ts-node-dev --transpile-only prisma/backfill/fase1-tenant-backfill.ts"
   },
   "prisma": {
     "seed": "ts-node-dev --transpile-only prisma/seed.ts"
@@ -14,9 +15,10 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "**Bramen Tech** · EDMS/CDE para consultorias de engenharia multidisciplinar.",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1079.0",
+    "@aws-sdk/client-sesv2": "^3.1191.0",
     "@aws-sdk/client-sqs": "^3.1093.0",
     "@aws-sdk/s3-request-presigner": "^3.1124.0",
     "@prisma/adapter-pg": "^7.8.0",
@@ -43,11 +45,24 @@
     "@types/pg": "^8.20.0",
     "@types/supertest": "^7.2.1",
     "@types/xlsx": "^0.0.35",
+    "@vitest/coverage-v8": "^5.1.2",
     "prisma": "^7.10.0",
     "supertest": "^7.3.2",
     "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
-  }
+  },
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/davysps/ged-engenharia.git"
+  },
+  "bugs": {
+    "url": "https://github.com/davysps/ged-engenharia/issues"
+  },
+  "homepage": "https://github.com/davysps/ged-engenharia#readme"
 }

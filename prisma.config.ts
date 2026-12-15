@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { defineConfig } from "prisma/config";
 
+const shadowDatabaseUrl = process.env["SHADOW_DATABASE_URL"];
+
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
@@ -9,5 +11,7 @@ export default defineConfig({
   },
   datasource: {
     url: process.env["DATABASE_URL"]!,
+    // Banco descartável usado apenas por `prisma migrate dev` / `migrate diff --from-migrations`.
+    ...(shadowDatabaseUrl ? { shadowDatabaseUrl } : {}),
   },
 });

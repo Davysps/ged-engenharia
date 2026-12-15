@@ -1,12 +1,29 @@
 import { Request, Response } from 'express';
-import { prisma } from '../../prisma';
-import jwt from 'jsonwebtoken';
-import bcrypt from 'bcrypt';
 import { z } from 'zod';
+import {
+  AuthService,
+  InvalidCredentialsError,
+  InvalidPasswordResetTokenError,
+  InvalidRefreshTokenError,
+} from './auth.service';
+import {
+  clearRefreshCookie,
+  readRefreshToken,
+  setRefreshCookie,
+} from '../../lib/auth/tokens';
 
 const loginSchema = z.object({
   email: z.string().trim().email().max(254),
   senha: z.string().min(1).max(128),
+});
+
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().email().max(254),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().min(20).max(512),
+  novaSenha: z.string().min(12, 'A nova senha deve ter pelo menos 12 caracteres.').max(128),
 });
 
 export const login = async (req: Request, res: Response): Promise<void> => {
@@ -16,52 +33,100 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       res.status(400).json({ error: 'E-mail ou senha em formato inválido.' });
       return;
     }
-    const { email, senha } = credentials.data;
 
-    const user = await prisma.user.findUnique({ where: { email } });
+    const result = await AuthService.login(credentials.data.email, credentials.data.senha, {
+      userAgent: req.headers['user-agent'] ?? null,
+      ipAddress: req.ip ?? null,
+    });
 
-    if (!user) {
-      res.status(401).json({ error: 'Credenciais inválidas.' });
-      return;
-    }
-
-    // Senhas precisam estar armazenadas como hashes bcrypt. Nunca aceitar o
-    // valor armazenado como senha em texto puro, nem mesmo durante o MVP.
-    let isPasswordValid = false;
-    try {
-      isPasswordValid = await bcrypt.compare(senha, user.senhaHash);
-    } catch {
-      // Hash legado ou inválido não deve transformar credencial ruim em erro 500.
-    }
-
-    if (!isPasswordValid) {
-      res.status(401).json({ error: 'Credenciais inválidas.' });
-      return;
-    }
-
-    // Validação estrita da variável de ambiente antes de assinar o token
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      console.error('[GED Engenharia] FATAL: JWT_SECRET não configurado no .env na hora do login.');
-      res.status(500).json({ error: 'Erro interno de configuração do servidor.' });
-      return;
-    }
-
-    // Gera o Token JWT válido por 1 dia
-    const token = jwt.sign(
-      { userId: user.id, globalRole: user.globalRole },
-      secret,
-      { expiresIn: '1d' }
-    );
+    setRefreshCookie(res, result.refreshToken);
 
     res.status(200).json({
       message: 'Login bem-sucedido',
-      token,
+      token: result.accessToken,
+      expiresIn: result.expiresIn,
       // PATCH 10.2: isClient exposto para a UI habilitar a Análise do Cliente pós-emissão
-      user: { id: user.id, nome: user.nome, email: user.email, role: user.globalRole, isClient: user.isClient }
+      user: result.user,
     });
   } catch (error) {
+    if (error instanceof InvalidCredentialsError) {
+      res.status(401).json({ error: error.message });
+      return;
+    }
     console.error('[GED Engenharia] Erro no login:', error);
     res.status(500).json({ error: 'Erro interno ao tentar fazer login.' });
+  }
+};
+
+export const refresh = async (req: Request, res: Response): Promise<void> => {
+  const rawToken = readRefreshToken(req);
+  if (!rawToken) {
+    clearRefreshCookie(res);
+    res.status(401).json({ error: 'Sessão ausente. Faça login novamente.', code: 'REFRESH_TOKEN_MISSING' });
+    return;
+  }
+
+  try {
+    const result = await AuthService.rotateRefreshToken(rawToken);
+    setRefreshCookie(res, result.refreshToken);
+    res.status(200).json({ token: result.accessToken, expiresIn: result.expiresIn });
+  } catch (error) {
+    if (error instanceof InvalidRefreshTokenError) {
+      clearRefreshCookie(res);
+      res.status(401).json({ error: error.message, code: 'REFRESH_TOKEN_INVALID' });
+      return;
+    }
+    console.error('[GED Engenharia] Erro ao renovar sessão:', error);
+    res.status(500).json({ error: 'Erro interno ao renovar a sessão.' });
+  }
+};
+
+export const logout = async (req: Request, res: Response): Promise<void> => {
+  try {
+    await AuthService.logout(readRefreshToken(req));
+  } catch (error) {
+    // Logout é idempotente: falha ao revogar não deve impedir a limpeza do cookie.
+    console.error('[GED Engenharia] Erro ao revogar sessão:', error);
+  }
+  clearRefreshCookie(res);
+  res.status(200).json({ message: 'Sessão encerrada.' });
+};
+
+export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
+  const parsed = forgotPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'E-mail em formato inválido.' });
+    return;
+  }
+
+  try {
+    await AuthService.requestPasswordReset(parsed.data.email);
+  } catch (error) {
+    // Resposta neutra mesmo em erro interno: não revela existência do e-mail.
+    console.error('[GED Engenharia] Erro ao solicitar redefinição de senha:', error);
+  }
+
+  res.status(202).json({
+    message: 'Se o e-mail estiver cadastrado, enviaremos as instruções de redefinição.',
+  });
+};
+
+export const resetPassword = async (req: Request, res: Response): Promise<void> => {
+  const parsed = resetPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Dados inválidos.', details: parsed.error.format() });
+    return;
+  }
+
+  try {
+    await AuthService.resetPassword(parsed.data.token, parsed.data.novaSenha);
+    res.status(200).json({ message: 'Senha redefinida com sucesso. Faça login novamente.' });
+  } catch (error) {
+    if (error instanceof InvalidPasswordResetTokenError) {
+      res.status(400).json({ error: error.message, code: 'PASSWORD_RESET_TOKEN_INVALID' });
+      return;
+    }
+    console.error('[GED Engenharia] Erro ao redefinir senha:', error);
+    res.status(500).json({ error: 'Erro interno ao redefinir a senha.' });
   }
 };
