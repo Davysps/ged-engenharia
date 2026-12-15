@@ -11,7 +11,8 @@ import {
 
 export function ClientsHome() {
   const { logout } = useAuth();
-  const { activeOrganization } = useOrganization();
+  const { activeOrganization, isLoading: isLoadingOrganization } = useOrganization();
+  const organizationId = activeOrganization?.id ?? null;
   const isAdmin = activeOrganization?.role === 'ORG_ADMIN';
 
   const [clients, setClients] = useState<ClientListItem[]>([]);
@@ -29,7 +30,11 @@ export function ClientsHome() {
 
   // Carrega a lista dentro do efeito; todos os setState acontecem após o await
   // (exigência do React Compiler: nada de setState síncrono no corpo do efeito).
+  // Só dispara depois que a organização ativa está resolvida: o header
+  // x-organization-id é obrigatório e, sem ele, a API responde 400.
   useEffect(() => {
+    if (!organizationId) return;
+
     let active = true;
     clientService
       .list()
@@ -45,7 +50,7 @@ export function ClientsHome() {
     return () => {
       active = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, organizationId]);
 
   const filteredClients = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -153,8 +158,13 @@ export function ClientsHome() {
           </p>
         </div>
 
-        {isLoading ? (
+        {isLoadingOrganization || isLoading ? (
           <p className="text-gray-500 animate-pulse">Carregando clientes...</p>
+        ) : !organizationId ? (
+          <div className="bg-white rounded-xl border border-amber-200 p-6 text-amber-800">
+            Sua conta não está vinculada a nenhuma organização. Peça a um administrador da
+            consultoria para incluir seu e-mail no time.
+          </div>
         ) : error ? (
           <div className="bg-white rounded-xl border border-red-200 p-6 text-red-600">{error}</div>
         ) : filteredClients.length === 0 ? (

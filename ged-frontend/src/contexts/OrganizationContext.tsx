@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/axios';
+import { useAuth } from './AuthContext';
 
 export interface Organization {
   id: number;
@@ -21,6 +22,7 @@ interface OrganizationContextData {
 const OrganizationContext = createContext<OrganizationContextData>({} as OrganizationContextData);
 
 export function OrganizationProvider({ children }: { children: ReactNode }) {
+  const { isAuthenticated } = useAuth();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [activeOrganization, setActiveOrgState] = useState<Organization | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() =>
@@ -61,9 +63,20 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- bootstrap das organizações do usuário
+    if (!isAuthenticated) {
+      // Logout: o tenant ativo não pode sobreviver à sessão.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- limpeza intencional no logout
+      setOrganizations([]);
+      setActiveOrgState(null);
+      localStorage.removeItem('@GED:activeOrganizationId');
+      return;
+    }
+
+    // O provider é montado antes do login; sem esta dependência a lista de
+    // organizações nunca era buscada após autenticar (bug encontrado ao rodar).
+    setIsLoading(true);
     void fetchOrganizations();
-  }, []);
+  }, [isAuthenticated]);
 
   const setActiveOrganization = (org: Organization) => {
     setActiveOrgState(org);

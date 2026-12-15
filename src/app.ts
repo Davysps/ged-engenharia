@@ -63,7 +63,11 @@ export function createApp() {
   }
 
   app.use(cors({
+    // O refresh token vai em cookie HttpOnly (path=/auth), então o browser só
+    // envia/recebe o cookie com credenciais. Com `credentials: true` o cors
+    // reflete a origem permitida e envia `Access-Control-Allow-Credentials`.
     origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
+    credentials: true,
     optionsSuccessStatus: 204,
     maxAge: 600,
   }));
