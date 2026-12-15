@@ -334,8 +334,44 @@ model User {
   // Relação Épico 12: Trilha de Auditoria
   auditLogs AuditLog[]
 
+  // Fase 1B: Sessões revogáveis (refresh token rotativo) e reset de senha
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// Fase 1B: refresh token rotativo (30 dias). Armazenamos apenas o hash SHA-256.
+/// Cada rotação revoga o token anterior e registra o hash do substituto para
+/// detecção de replay (token antigo reutilizado → sessão comprometida).
+model RefreshToken {
+  id             Int       @id @default(autoincrement())
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId         Int
+  tokenHash      String    @unique
+  replacedByHash String?
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  userAgent      String?
+  ipAddress      String?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Fase 1B: token de redefinição de senha (1 hora). Armazenamos apenas o hash.
+model PasswordResetToken {
+  id        Int       @id @default(autoincrement())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    Int
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }
 
 model ContractMembership {

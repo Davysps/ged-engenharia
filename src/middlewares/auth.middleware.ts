@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt, { JwtPayload } from 'jsonwebtoken';
 import type { ContractRole, OrganizationRole } from '@prisma/client';
 import { prisma } from '../prisma';
 import { runWithTenant } from '../lib/tenantContext';
+import { verifyAccessToken } from '../lib/auth/tokens';
 
 // Estendendo o Request do Express para incluir o ID do usuário logado
 // e o contractId/organizationId (tenants) ativos na requisição.
@@ -66,17 +66,9 @@ export const verifyToken = (req: AuthRequest, res: Response, next: NextFunction)
     return;
   }
 
-  // 2. Validação estrita da variável de ambiente
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    console.error('[GED Engenharia] FATAL: JWT_SECRET não está configurado no arquivo .env');
-    res.status(500).json({ error: 'Erro interno de configuração do servidor.' });
-    return;
-  }
-
+  // 2. Verificação de assinatura (RS256; HS256 apenas dev/test) e tipo do token
   try {
-    // 3. Utilizamos o tipo oficial JwtPayload fornecido pela própria biblioteca
-    const decoded = jwt.verify(token, secret) as JwtPayload;
+    const decoded = verifyAccessToken(token);
 
     // 4. Garantimos que o userId existe dentro do payload antes de atribuir
     if (decoded && decoded.userId) {
@@ -105,6 +97,11 @@ export const verifyToken = (req: AuthRequest, res: Response, next: NextFunction)
       res.status(401).json({ error: 'Token malformado: informações de usuário ausentes.' });
     }
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Configuração de JWT')) {
+      console.error('[GED Engenharia] FATAL: configuração de JWT ausente.', error.message);
+      res.status(500).json({ error: 'Erro interno de configuração do servidor.' });
+      return;
+    }
     res.status(401).json({ error: 'Token inválido ou expirado.' });
   }
 };
