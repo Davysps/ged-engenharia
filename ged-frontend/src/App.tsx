@@ -26,6 +26,13 @@ function PrivateRoute({ children }: { children: ReactNode }) {
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 }
 
+// 1.1 Rotas internas da consultoria: o ator externo (portal) nunca entra aqui.
+function InternalRoute({ children }: { children: ReactNode }) {
+  const { isAuthenticated, user } = useAuth();
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  return user?.isClient ? <Navigate to="/portal" replace /> : <>{children}</>;
+}
+
 // 2. Configuração das Rotas
 function AppRoutes() {
   const { isAuthenticated, user } = useAuth();
@@ -73,17 +80,17 @@ function AppRoutes() {
       <Route
         path="/clients"
         element={
-          <PrivateRoute>
+          <InternalRoute>
             <ClientsHome />
-          </PrivateRoute>
+          </InternalRoute>
         }
       />
       <Route
         path="/clients/:clientId"
         element={
-          <PrivateRoute>
+          <InternalRoute>
             <ClientDetail />
-          </PrivateRoute>
+          </InternalRoute>
         }
       />
       
@@ -91,9 +98,9 @@ function AppRoutes() {
       <Route 
         path="/contracts/:contractId" 
         element={
-          <PrivateRoute>
+          <InternalRoute>
             <ContractLayout />
-          </PrivateRoute>
+          </InternalRoute>
         }
       >
         {/* Dashboard Operacional substitui o placeholder "Em desenvolvimento" */}
