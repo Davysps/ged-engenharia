@@ -11,6 +11,8 @@ export default defineConfig({
     // Os testes de integração compartilham o mesmo banco: executar arquivos
     // em paralelo cria corrida na limpeza/contagem de registros.
     fileParallelism: false,
+    // Exclude frontend tests (they have their own vitest config)
+    exclude: ['ged-frontend/**', 'node_modules/**', 'dist/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
