@@ -31,3 +31,4 @@ npm-debug.log*
 # Build outputs
 dist/
 build/
+coverage/

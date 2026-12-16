@@ -5,6 +5,7 @@ import {
   DocumentTypeAccessDeniedError,
   DocumentTypeNotFoundError,
   DocumentTypeCodigoConflictError,
+  DocumentTypeInUseError,
 } from './documentType.service';
 import {
   contractIdQuerySchema,
@@ -167,6 +168,13 @@ export const deleteDocumentType = async (req: AuthRequest, res: Response): Promi
     }
     if (error instanceof DocumentTypeNotFoundError) {
       res.status(404).json({ error: error.message });
+      return;
+    }
+    if (error instanceof DocumentTypeInUseError) {
+      res.status(409).json({
+        error: error.message,
+        code: 'DOCUMENT_TYPE_IN_USE',
+      });
       return;
     }
     console.error('[DocumentTypeController] Erro em remove:', error);

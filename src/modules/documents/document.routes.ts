@@ -4,6 +4,8 @@ import {
   uploadRevision,
   createPresignedUrl,
   internalUpdateRevision,
+  checkoutRevision,
+  checkinRevision,
   updateMetadataWebhook,
   getDocumentById,
   exportMDR,
@@ -64,6 +66,21 @@ router.post(
   requireDocumentMembership,
   upload.single('file'),
   internalUpdateRevision
+);
+
+// FASE 3.3: Check-out / Check-in de revisão (lock de edição).
+// RBAC (Time interno autorizado) é validado no DocumentService.
+router.post(
+  '/:id/revisions/:revId/checkout',
+  verifyToken,
+  requireDocumentMembership,
+  checkoutRevision
+);
+router.post(
+  '/:id/revisions/:revId/checkin',
+  verifyToken,
+  requireDocumentMembership,
+  checkinRevision
 );
 
 export default router;

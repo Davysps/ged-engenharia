@@ -350,6 +350,7 @@ model DocumentType {
   updatedAt         DateTime @updatedAt
 
   fields            DocumentTypeField[]
+  documents         Document[]
 
   @@unique([contractId, codigo])
   @@index([contractId])
@@ -476,6 +477,10 @@ model Document {
   contractDisciplineId Int?
   contractDiscipline   ContractDiscipline? @relation(fields: [contractDisciplineId], references: [id])
 
+  // FASE 3.3: tipo de documento (numeração configurável + metadados dinâmicos)
+  documentTypeId       Int?
+  documentType         DocumentType?       @relation(fields: [documentTypeId], references: [id], onDelete: Restrict)
+
   createdBy   User       @relation("UserCreatedDocuments", fields: [createdById], references: [id])
   createdById Int
   createdAt   DateTime   @default(now())
@@ -487,6 +492,7 @@ model Document {
   targetLinks DocumentLink[] @relation("TargetDocumentLinks")
 
   @@unique([contractId, codigoDocumento])
+  @@index([documentTypeId])
 }
 
 model Revision {

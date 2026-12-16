@@ -143,12 +143,13 @@ model Revision {
 - [x] Middleware de validação de membership no contrato
 - [x] Testes de integração (isolamento cross-tenant)
 
-### Etapa 3.3 — Backend: Revision Enhancements (1-2 dias)
-- [ ] Atualizar `uploadDocumentSchema` / `uploadRevisionSchema` com novos campos
-- [ ] Atualizar `document.service.ts` para popular campos ISO 19650
-- [ ] Implementar check-in/check-out logic
-- [ ] Implementar numeração automática baseada em `DocumentType.numberingPattern`
-- [ ] Testes
+### Etapa 3.3 — Backend: Revision Enhancements (1-2 dias) ✅
+- [x] Atualizar `uploadDocumentSchema` / `uploadRevisionSchema` com novos campos ISO 19650, formato e upload avançado
+- [x] Atualizar `document.controller.ts` / `document.service.ts` para popular campos ISO 19650 (com defaults `WIP`/`S1`/formato herdado do tipo/A4) e expor `documentType` no detalhe/listagem
+- [x] Implementar numeração automática baseada em `DocumentType.numberingPattern` (`{DISC}`, `{PROJ}`, `{TIPO}`, `{SEQ}`, `{SEQ:0Nd}`; sequência por tipo+contexto e checagem de colisão)
+- [x] Validação dinâmica de `Document.metadata` contra os `DocumentTypeField` (obrigatórios, tipos, enum, chaves desconhecidas) + migration `20261216100000_fase3_document_type_link` (`Document.documentTypeId` ON DELETE RESTRICT)
+- [x] Implementar check-in/check-out (`POST /documents/:id/revisions/:revId/checkout|checkin`) com lock exclusivo na revisão mais recente editável, bloqueio de upload/correção por outro usuário, RBAC e auditoria (`REVISION_CHECKOUT`/`REVISION_CHECKIN`); remoção de tipo em uso retorna `409 DOCUMENT_TYPE_IN_USE`
+- [x] Testes: unitários de numeração/metadados, integração `document_control.test.ts` (7 testes, isolamento cross-tenant/BAC negativos); suíte backend completa 21 arquivos / 147 testes verdes; cobertura dos arquivos novos ≥ 85%
 
 ### Etapa 3.4 — RLS Runtime Enablement (1-2 dias) — **CRÍTICO PARA STAGING**
 - [ ] Criar pool administrativo separado (`src/lib/db/adminPool.ts`)
@@ -200,6 +201,7 @@ model Revision {
 
 1. **Criar branch** `feat/fase-3-document-control` ✅ (feito)
 2. **Etapa 3.1**: Atualizar `schema.prisma` + gerar migration ✅ (feito — `174a4c7` + complemento RLS `c9e2d5a`)
-3. **Etapa 3.2**: Backend Document Types CRUD ✅ (feito)
-4. **Etapa 3.3**: Backend Revision Enhancements
-5. **Commit + push** de cada etapa + CI verde
+3. **Etapa 3.2**: Backend Document Types CRUD ✅ (feito — `c781d11`)
+4. **Etapa 3.3**: Backend Revision Enhancements ✅ (feito)
+5. **Etapa 3.4**: RLS Runtime Enablement (próxima)
+6. **Commit + push** de cada etapa + CI verde

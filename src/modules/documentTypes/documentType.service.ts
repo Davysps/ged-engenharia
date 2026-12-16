@@ -35,6 +35,13 @@ export class DocumentTypeCodigoConflictError extends Error {
   }
 }
 
+export class DocumentTypeInUseError extends Error {
+  constructor() {
+    super('Este tipo de documento está vinculado a documentos existentes e não pode ser removido.');
+    this.name = 'DocumentTypeInUseError';
+  }
+}
+
 const documentTypeInclude = {
   fields: { orderBy: [{ ordem: 'asc' }, { id: 'asc' }] },
 } satisfies Prisma.DocumentTypeInclude;
@@ -225,9 +232,19 @@ export class DocumentTypeService {
       throw new DocumentTypeNotFoundError();
     }
 
-    await prisma.documentType.deleteMany({
-      where: { id: documentTypeId, contractId },
-    });
+    try {
+      await prisma.documentType.deleteMany({
+        where: { id: documentTypeId, contractId },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.code === 'P2003' || error.code === 'P2039')
+      ) {
+        throw new DocumentTypeInUseError();
+      }
+      throw error;
+    }
 
     return existing;
   }

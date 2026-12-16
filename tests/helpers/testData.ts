@@ -35,12 +35,12 @@ export async function purgeOrganizationsBySlugPrefix(prefix: string): Promise<vo
       // AuditLog tem FK RESTRICT e é append-only na aplicação; aqui é teardown de teste.
       await prisma.$executeRaw`DELETE FROM "AuditLog" WHERE "contractId" IN (${Prisma.join(contractIds)})`;
       await prisma.contractMembership.deleteMany({ where: { contractId: { in: contractIds } } });
-      // ContractDiscipline has RESTRICT FK to Contract — must delete first
-      await prisma.contractDiscipline.deleteMany({ where: { contractId: { in: contractIds } } });
+      // Documents have FK (RESTRICT) to DocumentType/Contract — must delete first
+      await prisma.document.deleteMany({ where: { contractId: { in: contractIds } } });
       // DocumentType has RESTRICT FK to Contract (fields cascade on delete)
       await prisma.documentType.deleteMany({ where: { contractId: { in: contractIds } } });
-      // Documents have RESTRICT FK to Contract — must delete before contracts
-      await prisma.document.deleteMany({ where: { contractId: { in: contractIds } } });
+      // ContractDiscipline has RESTRICT FK to Contract — must delete before contracts
+      await prisma.contractDiscipline.deleteMany({ where: { contractId: { in: contractIds } } });
       await prisma.contract.deleteMany({ where: { id: { in: contractIds } } });
     }
 

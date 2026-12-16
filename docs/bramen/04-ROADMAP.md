@@ -194,6 +194,15 @@ com validação Zod de `numberingPattern` (`{DISC}`, `{PROJ}`, `{TIPO}` e exatam
 campos dinâmicos (`DocumentTypeField`), código único por contrato e papéis de escrita
 `GESTOR`/`COORDENADOR`/`DOC_CONTROL`; testes unitários e de integração incluindo negativos de tenant.
 
+Etapa 3.3 concluída: upload de documento/revisão aceita campos ISO 19650 (`informationState`,
+`suitabilityCode`, `classification`), formato físico (`format`), upload avançado (`pageCount`,
+`thumbnailUrl`, `originalFileName`, `convertedFrom`) e `metadata` dinâmico validado contra os campos
+do `DocumentType`; numeração automática pelo `numberingPattern` com sequência por tipo+contexto;
+check-out/check-in de revisão (`/documents/:id/revisions/:revId/checkout|checkin`) com lock
+exclusivo, RBAC interno, bloqueio de edição por terceiros e auditoria; `Document.documentTypeId`
+(migration `20261216100000_fase3_document_type_link`, ON DELETE RESTRICT → `409 DOCUMENT_TYPE_IN_USE`).
+Suíte backend: 21 arquivos / 147 testes verdes.
+
 ## 4. Como retomar o contexto em uma nova sessão
 
 1. Leia `AGENTS.md` e este roadmap.
