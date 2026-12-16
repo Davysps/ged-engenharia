@@ -29,6 +29,7 @@ const TENANT_SCOPED_MODELS = new Set<string>([
   'ContractDiscipline',
   'ContractMembership',
   'Document',
+  'DocumentType',
   'Transmittal',
   'WorkPackage',
   'AuditLog',

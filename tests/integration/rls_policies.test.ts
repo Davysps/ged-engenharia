@@ -17,6 +17,10 @@ const MIGRATION_SQL = resolve(
   process.cwd(),
   'prisma/migrations/20261215130000_rls_tenant_isolation/migration.sql'
 );
+const FASE3_RLS_MIGRATION_SQL = resolve(
+  process.cwd(),
+  'prisma/migrations/20261216090000_fase3_rls_document_types/migration.sql'
+);
 
 const TENANT_TABLES = [
   'Organization',
@@ -31,6 +35,8 @@ const TENANT_TABLES = [
   'ContractDiscipline',
   'ContractMembership',
   'Document',
+  'DocumentType',
+  'DocumentTypeField',
   'Transmittal',
   'WorkPackage',
   'AuditLog',
@@ -52,10 +58,10 @@ const PROBE_ROLE = 'bramen_rls_probe';
  * O `prisma db push` usado no CI não executa o SQL das migrations, então a
  * suíte garante que as políticas existam aplicando o próprio arquivo versionado.
  */
-async function ensureRlsPoliciesApplied(): Promise<void> {
+async function ensurePolicyFromMigration(filePath: string, table: string): Promise<void> {
   const [{ count }] = await prisma.$queryRaw<{ count: bigint }[]>`
     SELECT count(*) AS count FROM pg_policies
-    WHERE schemaname = 'public' AND policyname = 'tenant_isolation'`;
+    WHERE schemaname = 'public' AND policyname = 'tenant_isolation' AND tablename = ${table}`;
   if (Number(count) > 0) return;
 
   const connectionString = process.env.DATABASE_URL;
@@ -64,10 +70,15 @@ async function ensureRlsPoliciesApplied(): Promise<void> {
   const client = new PgClient({ connectionString });
   await client.connect();
   try {
-    await client.query(readFileSync(MIGRATION_SQL, 'utf8'));
+    await client.query(readFileSync(filePath, 'utf8'));
   } finally {
     await client.end();
   }
+}
+
+async function ensureRlsPoliciesApplied(): Promise<void> {
+  await ensurePolicyFromMigration(MIGRATION_SQL, 'Document');
+  await ensurePolicyFromMigration(FASE3_RLS_MIGRATION_SQL, 'DocumentType');
 }
 
 async function ensureProbeRole(): Promise<void> {
@@ -156,6 +167,9 @@ describe('RLS — isolamento por organização e contrato (DEC-021)', () => {
   let documentBId: number;
   let auditAId: number;
   let invitationAId: number;
+  let documentTypeAId: number;
+  let documentTypeFieldAId: number;
+  let documentTypeBId: number;
 
   beforeAll(async () => {
     await purgeOrganizationsBySlugPrefix(ORG_PREFIX);
@@ -267,6 +281,31 @@ describe('RLS — isolamento por organização e contrato (DEC-021)', () => {
     });
     invitationAId = invitationA.id;
 
+    const documentTypeA = await prisma.documentType.create({
+      data: {
+        contractId: contractA1.id,
+        nome: 'Planta RLS A',
+        codigo: `RLSA-${suffix}`,
+        numberingPattern: '{DISC}-{SEQ:04d}',
+        fields: {
+          create: [{ nome: 'Área', key: 'area', tipo: 'number', obrigatorio: false, ordem: 1 }],
+        },
+      },
+      include: { fields: true },
+    });
+    documentTypeAId = documentTypeA.id;
+    documentTypeFieldAId = documentTypeA.fields[0]!.id;
+
+    const documentTypeB = await prisma.documentType.create({
+      data: {
+        contractId: contractB.id,
+        nome: 'Planta RLS B',
+        codigo: `RLSB-${suffix}`,
+        numberingPattern: '{DISC}-{SEQ:04d}',
+      },
+    });
+    documentTypeBId = documentTypeB.id;
+
     await prisma.clientMembership.create({
       data: { clientId: clientA.id, userId: userA.id, role: 'CLIENT_VIEWER' },
     });
@@ -309,12 +348,14 @@ describe('RLS — isolamento por organização e contrato (DEC-021)', () => {
   it('contexto de contrato libera apenas os documentos daquele contrato', async () => {
     const result = await inRls({ contractId: contractA1Id }, async (tx) => {
       const documents = await tx.document.findMany({ select: { id: true, contractId: true } });
-      return documents;
+      const documentTypes = await tx.documentType.findMany({ select: { id: true, contractId: true } });
+      return { documents, documentTypes };
     });
 
-    expect(result).toHaveLength(1);
-    expect(result[0]?.id).toBe(documentA1Id);
-    expect(result[0]?.contractId).toBe(contractA1Id);
+    expect(result.documents).toHaveLength(1);
+    expect(result.documents[0]?.id).toBe(documentA1Id);
+    expect(result.documents[0]?.contractId).toBe(contractA1Id);
+    expect(result.documentTypes.map((row) => row.id)).toEqual([documentTypeAId]);
   });
 
   it('contexto de organização libera todos os contratos da organização e nada de outra', async () => {
@@ -326,7 +367,9 @@ describe('RLS — isolamento por organização e contrato (DEC-021)', () => {
       const invitations = await tx.clientInvitation.findMany({ select: { clientId: true } });
       const audits = await tx.auditLog.findMany({ select: { id: true } });
       const projects = await tx.project.count();
-      return { contracts, documents, clients, memberLinks, invitations, audits, projects };
+      const documentTypes = await tx.documentType.findMany({ select: { id: true } });
+      const documentTypeFields = await tx.documentTypeField.findMany({ select: { id: true } });
+      return { contracts, documents, clients, memberLinks, invitations, audits, projects, documentTypes, documentTypeFields };
     });
 
     const contractIds = result.contracts.map((row) => row.id).sort((a, b) => a - b);
@@ -338,6 +381,48 @@ describe('RLS — isolamento por organização e contrato (DEC-021)', () => {
     expect(result.invitations.map((row) => row.clientId)).toEqual([clientAId]);
     expect(result.audits.map((row) => row.id)).toEqual([auditAId]);
     expect(result.projects).toBe(0); // projeto não criado nesta suíte
+    expect(result.documentTypes.map((row) => row.id)).toEqual([documentTypeAId]);
+    expect(result.documentTypeFields.map((row) => row.id)).toEqual([documentTypeFieldAId]);
+  });
+
+  it('DocumentType/Field de outro contrato não são visíveis nem graváveis', async () => {
+    const visible = await inRls({ contractId: contractA1Id }, async (tx) => {
+      const typeB = await tx.documentType.findUnique({ where: { id: documentTypeBId } });
+      const fieldsB = await tx.documentTypeField.findMany({
+        where: { documentTypeId: documentTypeBId },
+      });
+      return { typeB, fieldsB };
+    });
+    expect(visible.typeB).toBeNull();
+    expect(visible.fieldsB).toHaveLength(0);
+
+    await expect(
+      inRls({ contractId: contractA1Id }, async (tx) => {
+        await tx.documentType.create({
+          data: {
+            contractId: contractBId,
+            nome: 'Tipo Cross-Tenant',
+            codigo: `HACK-${Date.now()}`,
+            numberingPattern: '{SEQ:04d}',
+          },
+        });
+        return 'created';
+      })
+    ).rejects.toThrow(/row-level security|violates/i);
+
+    await expect(
+      inRls({ contractId: contractA1Id }, async (tx) => {
+        await tx.documentTypeField.create({
+          data: {
+            documentTypeId: documentTypeBId,
+            nome: 'Campo Cross-Tenant',
+            key: 'hack',
+            tipo: 'string',
+          },
+        });
+        return 'created';
+      })
+    ).rejects.toThrow(/row-level security|violates/i);
   });
 
   it('gravação cross-tenant é bloqueada pela política WITH CHECK', async () => {
