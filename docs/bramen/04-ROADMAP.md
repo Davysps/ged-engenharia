@@ -21,10 +21,10 @@
 
 | Fase | Nome | Status | Branch |
 |---|---|---|---|
-| 0 | Fundação do programa Bramen Docs | **EM ANDAMENTO** | `feat/fase-0-fundacao` |
-| 1 | Núcleo multi-tenant da consultoria | **EM ANDAMENTO** | `feat/fase-1-nucleo-multi-tenant` |
-| 2 | Design System & Experiência Bramen | Não iniciada | — |
-| 3 | Document Control 2.0 | Não iniciada | — |
+| 0 | Fundação do programa Bramen Docs | **Concluída** | `feat/fase-0-fundacao` (mergeada) |
+| 1 | Núcleo multi-tenant da consultoria | **Concluída** | `feat/fase-1-nucleo-multi-tenant` (mergeada) |
+| 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
+| 3 | Document Control 2.0 | **EM ANDAMENTO** | `feat/fase-3-document-control` |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | Não iniciada | — |
 | 5 | Inteligência Bramen (IA) | Não iniciada | — |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
@@ -175,6 +175,24 @@ verdes, typecheck/lint/build limpos. Aguardando OK do usuário para merge na `ma
 - Testes usam o banco de desenvolvimento por padrão local (`DATABASE_URL`); no CI usam `DATABASE_URL_TEST`
   (Neon `ged_test`) ou o Postgres efêmero.
 - Portal do cliente ainda é read-only; aprovação/ciência/GRD entram na Fase 4.
+
+**Fase 2 — Design System concluída e mergeada na `main` (`97a3424`).**
+Tokens semânticos Tailwind v4 em `src/index.css`, UI kit `ged-frontend/src/ui/*` (Button, Badge, Card, Input,
+Textarea, Label, Select, Skeleton, Separator, Avatar, PageHeader, EmptyState, BrandMark, Dialog, DropdownMenu,
+Tabs, Tooltip, Command, ThemeToggle, Toaster, cn), `ThemeContext` com persistência `@GED:theme`, Vitest + RTL
+configurados no frontend (18 testes) e override de lint em `src/ui/**/*.tsx`. CI verde.
+
+**Fase 3 — em andamento na branch `feat/fase-3-document-control`.**
+Etapa 3.1 concluída: schema com enums `DocumentFormat`, `InformationState`, `SuitabilityCode`, models
+`DocumentType`/`DocumentTypeField` e campos ISO 19650/upload/check-out em `Revision`; migration
+`20261215220731_fase3_document_control` validada em banco vazio; policies RLS para `DocumentType` e
+`DocumentTypeField` em `20261216090000_fase3_rls_document_types`; `DocumentType` incluído no isolamento
+automático do Prisma.
+
+Etapa 3.2 concluída: API `/document-types?contractId=X` (listar, detalhar, criar, atualizar, remover)
+com validação Zod de `numberingPattern` (`{DISC}`, `{PROJ}`, `{TIPO}` e exatamente um `{SEQ}`/`{SEQ:0Nd}`),
+campos dinâmicos (`DocumentTypeField`), código único por contrato e papéis de escrita
+`GESTOR`/`COORDENADOR`/`DOC_CONTROL`; testes unitários e de integração incluindo negativos de tenant.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

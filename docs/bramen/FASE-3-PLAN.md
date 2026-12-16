@@ -130,18 +130,18 @@ model Revision {
 
 ## 4. Etapas de Implementação
 
-### Etapa 3.1 — Schema & Migration (1-2 dias)
-- [ ] Adicionar enums e models no `schema.prisma`
-- [ ] Criar migration `20261216xxxxxx_fase3_document_control`
-- [ ] Adicionar políticas RLS para novas tabelas (`DocumentType`, `DocumentTypeField`)
-- [ ] Testar migration em banco vazio (`prisma migrate dev`)
+### Etapa 3.1 — Schema & Migration (1-2 dias) ✅
+- [x] Adicionar enums e models no `schema.prisma`
+- [x] Criar migration `20261215220731_fase3_document_control`
+- [x] Adicionar políticas RLS para novas tabelas (`DocumentType`, `DocumentTypeField`) — `20261216090000_fase3_rls_document_types`
+- [x] Testar migration em banco vazio (`prisma migrate dev`) — validada no CI (`Migrations (banco vazio)`)
 
-### Etapa 3.2 — Backend: Document Types CRUD (1-2 dias)
-- [ ] `documentType.schemas.ts` (Zod)
-- [ ] `documentType.service.ts` (CRUD + validação de numberingPattern)
-- [ ] `documentType.controller.ts` + routes
-- [ ] Middleware de validação de membership no contrato
-- [ ] Testes de integração (isolamento cross-tenant)
+### Etapa 3.2 — Backend: Document Types CRUD (1-2 dias) ✅
+- [x] `documentType.schemas.ts` (Zod)
+- [x] `documentType.service.ts` (CRUD + validação de numberingPattern)
+- [x] `documentType.controller.ts` + routes
+- [x] Middleware de validação de membership no contrato
+- [x] Testes de integração (isolamento cross-tenant)
 
 ### Etapa 3.3 — Backend: Revision Enhancements (1-2 dias)
 - [ ] Atualizar `uploadDocumentSchema` / `uploadRevisionSchema` com novos campos
@@ -199,6 +199,7 @@ model Revision {
 ## 7. Próximos Passos Imediatos
 
 1. **Criar branch** `feat/fase-3-document-control` ✅ (feito)
-2. **Etapa 3.1**: Atualizar `schema.prisma` + gerar migration
-3. **Commit + push** da Etapa 3.1
-4. **Rodar testes** + CI
+2. **Etapa 3.1**: Atualizar `schema.prisma` + gerar migration ✅ (feito — `174a4c7` + complemento RLS `c9e2d5a`)
+3. **Etapa 3.2**: Backend Document Types CRUD ✅ (feito)
+4. **Etapa 3.3**: Backend Revision Enhancements
+5. **Commit + push** de cada etapa + CI verde

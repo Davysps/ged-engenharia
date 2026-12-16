@@ -4,6 +4,17 @@ Alterações relevantes do GED Engenharia e, a partir de 2026-12-14, do Bramen D
 
 ## Não lançado
 
+### Fase 3 — Document Control 2.0 (em andamento)
+
+- Etapa 3.1: enums `DocumentFormat` (A0–A4, A1_EQ, OUTRO), `InformationState` e `SuitabilityCode` (ISO 19650); models `DocumentType` e `DocumentTypeField`; novos campos em `Revision` (`informationState`, `suitabilityCode`, `classification`, `format`, `pageCount`, `thumbnailUrl`, `originalFileName`, `checkedOutById/At`, `convertedFrom`); migration `20261215220731_fase3_document_control`; policies RLS em `20261216090000_fase3_rls_document_types`; `DocumentType` no isolamento automático da extensão Prisma.
+- Etapa 3.2: API `GET/POST/PATCH/DELETE /document-types?contractId=X` com validação Zod do padrão de numeração (`{DISC}`, `{PROJ}`, `{TIPO}` + exatamente um `{SEQ}`/`{SEQ:0Nd}`), campos de metadados dinâmicos (enum com opções), código curto normalizado em maiúsculas e único por contrato; leitura para membros do contrato, escrita para `GESTOR`/`COORDENADOR`/`DOC_CONTROL`; 7 testes de integração (incluindo isolamento cross-tenant e RBAC) + 12 casos unitários do validador de padrão. Total: 125 testes backend verdes.
+
+### Fase 2 — Design System & Experiência Bramen
+
+- Tokens semânticos Tailwind v4 e tema claro/escuro (`ThemeContext` com `@GED:theme`).
+- UI kit `ged-frontend/src/ui/*` (Button, Badge, Card, Input, Textarea, Label, Select, Skeleton, Separator, Avatar, PageHeader, EmptyState, BrandMark, Dialog, DropdownMenu, Tabs, Tooltip, Command, ThemeToggle, Toaster, cn).
+- Vitest + React Testing Library configurados no frontend (18 testes) e override de lint para `src/ui/**/*.tsx`.
+
 ### Fase 1 — Núcleo multi-tenant (em andamento)
 
 - Schema: `Client.organizationId` obrigatório; `ClientMembership` + `ClientRole` (portal do cliente); `ContractRole.DOC_CONTROL`; `Organization.branding/settings`; `Plan.maxActiveClients`/`maxInternalUsers` (limites antigos mantidos como legado).
