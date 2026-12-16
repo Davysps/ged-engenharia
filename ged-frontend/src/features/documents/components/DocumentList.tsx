@@ -403,6 +403,7 @@ export function DocumentList() {
     }),
   ], [contractId, canUpload, openMenuId, navigate]);
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table API limitation
   const table = useReactTable({
     data: documents,
     columns,

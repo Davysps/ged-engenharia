@@ -90,6 +90,7 @@ export function UploadForm({ isOpen, onClose, onSuccess }: UploadFormProps) {
     mode: 'onTouched',
   });
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch() API limitation
   const file = watch('file');
   // FIX (NaN MB): `react-hook-form` entrega o valor do input `type="file"` como
   // FileList. Verificamos se o valor é um `File` real antes de ler `.name/.size`.
