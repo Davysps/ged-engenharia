@@ -201,6 +201,62 @@
 - **Consequência:** usuário interno recebe 403 `PORTAL_ONLY_FOR_CLIENTS`; cliente sem vínculo recebe lista
   vazia; login de `isClient` redireciona para `/portal`.
 
+## DEC-023 — RLS Runtime: arquitetura de pools + adminPrisma + RlsPool + withRlsContext
+- **Data:** 2026-12-16
+- **Status:** aceita
+- **Decisão:**
+  1. **`RlsPool`** (classe em `src/lib/db/rlsPool.ts`): estende `pg.Pool`; no `connect()` aplica o contexto de
+     tenant (`app.organization_id`, `app.contract_id`, `app.user_id`) via `set_config(..., false)` lendo o
+     `tenantStorage` (ALS) — `is_local = false` para valer fora de transação; no `release` executa
+     `RESET_CONTEXT_SQL` (limpa as 3 variáveis); se o reset falhar, a conexão é destruída em vez de devolvida
+     ao pool com contexto residual.
+  2. **`withRlsContext`** (`src/lib/db/rls.ts`): helper para jobs/workers que precisam de contexto em uma
+     única transação — usa `SET LOCAL` (vale só dentro da transação).
+  3. **`adminPrisma`** (`src/lib/db/adminPool.ts`): instancia `PrismaClient` com `PrismaPg(adminPool, { disposeExternalPool: true })`
+     conectado via `ADMIN_DATABASE_URL` (role dono/BYPASSRLS); fallback para `DATABASE_URL` em dev/test sem
+     `ADMIN_DATABASE_URL`. Em produção, **sem `ADMIN_DATABASE_URL`** emite warning; se `DATABASE_URL` apontar
+     para role de aplicação (NOBYPASSRLS), o bootstrap falha — obrigatório provisionar `ADMIN_DATABASE_URL`
+     separadamente.
+  4. **`adminBootstrap.ts`** helpers de resolução de escopo (ex.: `resolveContractScope`,
+     `resolveDocumentScope`, `findContractMembershipOrganizationIds`, etc.) usam `adminPrisma` para descobrir
+     o tenant **antes** de aplicar o contexto RLS; as middlewares de escopo chamam esses helpers e depois
+     envolvem o handler em `runWithTenant`.
+  5. **Autorização e dados operacionais SEMPRE via `prisma` (pool normal + RlsPool)** sob contexto RLS.
+     `adminPrisma` é **apenas** para bootstrap estreito de escopo (login, convites, criação de org, webhooks).
+  6. `PrismaPg` criado com `{ disposeExternalPool: true }` em `src/prisma.ts` e `src/lib/db/adminPool.ts` para
+     evitar vazamento de conexões no shutdown.
+- **Racional:** separação clara de responsabilidades — pool normal (RLS enforçado) para dados, pool admin
+  (BYPASSRLS) para descobrir escopo antes de haver tenant ativo, transação local para workers. O `adminPrisma`
+  **não** substitui a validação de membership; ele resolve o `organizationId`/`contractId` que o middleware
+  valida via `runWithTenant` + `prisma.contractMembership.findUnique`.
+- **Consequência:** suíte `rls_runtime` testa swap real de role NOBYPASSRLS + HTTP; middlewares de escopo
+  atualizados; script `rls:setup-role` provisiona `bramen_app` (LOGIN NOBYPASSRLS, grants DML/sequences,
+  verifica `rolsuper=false`/`rolbypassrls=false`); `.env.example` atualizado com `ADMIN_DATABASE_URL`,
+  `APP_DB_PASSWORD`.
+
+## DEC-024 — Fix crítico ALS: `runWithTenant` reescrito para hooks LAZY do Prisma
+- **Data:** 2026-12-16
+- **Status:** aceita
+- **Problema:** hooks de query do Prisma Client Extensions (`$allOperations`) rodam **LAZY** — o delegate
+  (`prisma.model.findMany()`) retorna uma `PrismaPromise`; a execução real (onde o hook injeta o `contractId`)
+  ocorre no `then`/`await`, **fora** do escopo síncrono do `AsyncLocalStorage`. Callbacks síncronos em
+  `runWithTenant(ctx, () => prisma.x())` faziam o hook + o checkout do `RlsPool` rodarem sem contexto ALS →
+  extensão não injetava filtro E `set_config` recebia contexto vazio → sob RLS real a app quebraria
+  (403/404 em tudo) e a extensão não protegia nada.
+- **Fix:** `runWithTenant` agora executa o callback **dentro** do contexto ALS adotando a `PrismaPromise`:
+  ```ts
+  export const runWithTenant = <T>(ctx: TenantContext, fn: () => T | Promise<T>): Promise<Awaited<T>> => {
+    return tenantStorage.run(ctx, async () => fn()) as Promise<Awaited<T>>;
+  };
+  ```
+  A chamada `fn()` ocorre dentro do `tenantStorage.run`, então quando a promise é aguardada, o hook do Prisma
+  lê o ALS correto E o `RlsPool.connect()` (que roda no checkout preguiçoso) também vê o contexto.
+- **Validação empírica:** probes em `tests/scratch-ext-probe.test.ts` (deletado após validação) provaram
+  os 6 padrões perigosos: `findUnique` null, `findMany` filtrado, `Promise.all(map)` por org correta,
+  update cross-tenant rejeita, create herda `contractId`, async callback ok. Suíte completa 224 testes verde.
+- **Consequência:** padrões `.map()` + `Promise.all` (ex.: `organization.controller.ts`), `.then()` chains
+  em middlewares, e callbacks síncronos agora funcionam corretamente sob RLS. Nenhuma alteração necessária
+  no código consumidor além do uso correto de `runWithTenant`.
 
 ---
 

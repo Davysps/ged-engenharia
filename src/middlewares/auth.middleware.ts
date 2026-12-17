@@ -1,8 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
 import type { ContractRole, OrganizationRole } from '@prisma/client';
 import { prisma } from '../prisma';
-import { runWithTenant } from '../lib/tenantContext';
+import { runWithTenant, type TenantContext } from '../lib/tenantContext';
 import { verifyAccessToken } from '../lib/auth/tokens';
+import {
+  resolveContractScope,
+  resolveDocumentScope,
+} from '../lib/db/adminBootstrap';
 
 // Estendendo o Request do Express para incluir o ID do usuário logado
 // e o contractId/organizationId (tenants) ativos na requisição.
@@ -128,32 +132,59 @@ export const requireContractMembership = (
     return;
   }
 
-  authorizeContractMembership(req, res, next, userId, contractId);
+  resolveContractScope(contractId)
+    .then((scope) => {
+      if (!scope) {
+        res.status(403).json({ error: 'Acesso negado: você não é membro deste contrato.' });
+        return;
+      }
+      return authorizeContractMembership(
+        req,
+        res,
+        next,
+        userId,
+        contractId,
+        scope.organizationId
+      );
+    })
+    .catch((error: unknown) => {
+      console.error('[GED Engenharia] Erro ao resolver escopo do contrato.', error);
+      res.status(500).json({ error: 'Não foi possível validar o acesso ao contrato.' });
+    });
 };
 
-const authorizeContractMembership = (
+const authorizeContractMembership = async (
   req: AuthRequest,
   res: Response,
   next: NextFunction,
   userId: number,
-  contractId: number
-): void => {
-  prisma.contractMembership.findUnique({
-    where: { userId_contractId: { userId, contractId } },
-    select: { role: true },
-  }).then((membership) => {
-    if (!membership) {
-      res.status(403).json({ error: 'Acesso negado: você não é membro deste contrato.' });
-      return;
-    }
+  contractId: number,
+  organizationId: number
+): Promise<void> => {
+  const ctx: TenantContext = { userId, contractId, organizationId };
+  let membership: { role: ContractRole } | null;
 
-    req.contractId = contractId;
-    req.contractRole = membership.role;
-    runWithTenant({ userId, contractId }, next);
-  }).catch((error: unknown) => {
+  try {
+    membership = await runWithTenant(ctx, () =>
+      prisma.contractMembership.findUnique({
+        where: { userId_contractId: { userId, contractId } },
+        select: { role: true },
+      })
+    );
+  } catch (error) {
     console.error('[GED Engenharia] Erro ao validar membership do contrato.', error);
     res.status(500).json({ error: 'Não foi possível validar o acesso ao contrato.' });
-  });
+    return;
+  }
+
+  if (!membership) {
+    res.status(403).json({ error: 'Acesso negado: você não é membro deste contrato.' });
+    return;
+  }
+
+  req.contractId = contractId;
+  req.contractRole = membership.role;
+  runWithTenant(ctx, next);
 };
 
 /** Resolve o contrato por um documento e valida membership antes do handler. */
@@ -175,22 +206,39 @@ export const requireDocumentMembership = (
   }
 
   const userId = req.userId;
-  prisma.document.findFirst({
-    where: {
-      id: documentId,
-      contract: { memberships: { some: { userId } } },
-    },
-    select: { contractId: true },
-  }).then((document) => {
-    if (!document) {
-      res.status(404).json({ error: 'Documento não encontrado.' });
-      return;
-    }
-    authorizeContractMembership(req, res, next, userId, document.contractId);
-  }).catch((error: unknown) => {
-    console.error('[GED Engenharia] Erro ao validar acesso ao documento.', error);
-    res.status(500).json({ error: 'Não foi possível validar o acesso ao documento.' });
-  });
+
+  resolveDocumentScope(documentId)
+    .then(async (scope) => {
+      if (!scope) {
+        res.status(404).json({ error: 'Documento não encontrado.' });
+        return;
+      }
+
+      const ctx: TenantContext = {
+        userId,
+        contractId: scope.contractId,
+        organizationId: scope.organizationId,
+      };
+      const membership = await runWithTenant(ctx, () =>
+        prisma.contractMembership.findUnique({
+          where: { userId_contractId: { userId, contractId: scope.contractId } },
+          select: { role: true },
+        })
+      );
+
+      if (!membership) {
+        res.status(404).json({ error: 'Documento não encontrado.' });
+        return;
+      }
+
+      req.contractId = scope.contractId;
+      req.contractRole = membership.role;
+      runWithTenant(ctx, next);
+    })
+    .catch((error: unknown) => {
+      console.error('[GED Engenharia] Erro ao validar acesso ao documento.', error);
+      res.status(500).json({ error: 'Não foi possível validar o acesso ao documento.' });
+    });
 };
 
 /**
@@ -218,19 +266,18 @@ export const requireDocumentMembershipOrClient = async (
   const userId = req.userId;
 
   try {
-    // Busca documento + contract + clientId
-    const document = await prisma.document.findFirst({
-      where: { id: documentId },
-      select: {
-        contractId: true,
-        contract: { select: { clientId: true } },
-      },
-    });
+    const scope = await resolveDocumentScope(documentId);
 
-    if (!document) {
+    if (!scope) {
       res.status(404).json({ error: 'Documento não encontrado.' });
       return;
     }
+
+    const ctx: TenantContext = {
+      userId,
+      contractId: scope.contractId,
+      organizationId: scope.organizationId,
+    };
 
     // Verifica se o usuário é cliente (portal)
     const actor = await prisma.user.findUnique({
@@ -242,20 +289,29 @@ export const requireDocumentMembershipOrClient = async (
 
     if (isClient) {
       // Portal do cliente: valida ClientMembership no cliente dono do contrato
-      const clientMembership = await prisma.clientMembership.findFirst({
-        where: { clientId: document.contract.clientId, userId },
-        select: { role: true },
-      });
+      const clientMembership = await runWithTenant(ctx, () =>
+        prisma.clientMembership.findFirst({
+          where: { clientId: scope.clientId, userId },
+          select: { role: true },
+        })
+      );
       if (!clientMembership) {
         res.status(403).json({ error: 'Acesso negado: você não é membro deste cliente.' });
         return;
       }
-      req.contractId = document.contractId;
+      req.contractId = scope.contractId;
       req.contractRole = 'LEITOR' as any;
-      runWithTenant({ userId, contractId: document.contractId }, next);
+      runWithTenant(ctx, next);
     } else {
       // Usuário interno: valida ContractMembership
-      authorizeContractMembership(req, res, next, userId, document.contractId);
+      await authorizeContractMembership(
+        req,
+        res,
+        next,
+        userId,
+        scope.contractId,
+        scope.organizationId
+      );
     }
   } catch (error) {
     console.error('[GED Engenharia] Erro ao validar acesso ao documento (client ou contract).', error);

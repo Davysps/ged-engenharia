@@ -1,14 +1,18 @@
 import 'dotenv/config'; // Garante que o .env é carregado antes de tudo
 import { PrismaClient } from '@prisma/client';
-import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { getTenantContractId, getTenantOrganizationId } from './lib/tenantContext';
+import { RlsPool } from './lib/db/rlsPool';
 
 const connectionString = process.env.DATABASE_URL!;
 
-// Configura o Pool de conexões e o Adaptador Oficial exigido pelo Prisma 7
-const pool = new Pool({ connectionString });
-const adapter = new PrismaPg(pool);
+// Configura o Pool de conexões e o Adaptador Oficial exigido pelo Prisma 7.
+// Fase 3.4: RlsPool aplica o contexto de tenant do AsyncLocalStorage em cada
+// conexão retirada do pool (DEC-023), permitindo rodar com role NOBYPASSRLS.
+const pool = new RlsPool({ connectionString });
+// disposeExternalPool permite que `$disconnect()` encerre o pool em shutdown
+// e nos testes de runtime que trocam o role de conexão.
+const adapter = new PrismaPg(pool, { disposeExternalPool: true });
 
 /**
  * ETAPA 2.2 — Isolamento Multi-Tenant (Segurança).

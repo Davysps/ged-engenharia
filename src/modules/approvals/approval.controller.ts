@@ -1,5 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../../prisma';
+import { runWithTenant } from '../../lib/tenantContext';
+import { resolveApprovalScope } from '../../lib/db/adminBootstrap';
 import { AuthRequest } from '../../middlewares/auth.middleware';
 import { ApprovalStatus, ApprovalStage, RevisionStatus } from '@prisma/client';
 import { approvalActionSchema } from './approval.schemas';
@@ -153,163 +155,174 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
 
     const actionWorkflow = status as ApprovalStatus;
 
-    const workflow = await prisma.approvalWorkflow.findUnique({
-      where: { id: approvalId },
-      include: {
-        revision: {
-          include: {
-            document: true,
-            approvalWorkflows: { orderBy: { requestedAt: 'asc' } }
-          }
-        }
-      }
-    });
-
-    if (!workflow) {
+    const scope = await resolveApprovalScope(approvalId);
+    if (!scope) {
       res.status(404).json({ error: 'Fluxo de aprovação não encontrado.' });
       return;
     }
 
-    if (workflow.status !== ApprovalStatus.PENDENTE) {
-      res.status(400).json({ error: 'Este carimbo já foi processado anteriormente.' });
-      return;
-    }
-
-    const contractId = workflow.revision.document.contractId;
-
-    // ÉPICO 10: Identificação de ator — membros externos (Cliente) marcados com isClient
-    const actor = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { isClient: true }
-    });
-    const isClient = actor?.isClient ?? false;
-
-    const membership = await prisma.contractMembership.findUnique({
-      where: { userId_contractId: { userId, contractId } }
-    });
-
-    // ── GATEKEEPER POR ESTÁGIO (PATCH 10.2 / Etapa 2.6) ──────────────────
-    // Análise do Cliente: SOMENTE o ator externo (isClient: true) responde.
-    // Carimbos internos:
-    //   VERIFICACAO → Time interno (ENGENHEIRO/GESTOR/COORDENADOR)
-    //   APROVACAO   → Coordenação (GESTOR/COORDENADOR apenas)
-    const stage = workflow.stage;
-
-    if (stage === ApprovalStage.CLIENTE) {
-      // Isolamento multi-tenant: o Cliente precisa ser membro do contrato do documento
-      if (!isClient) {
-        res.status(403).json({
-          error: 'Acesso negado: apenas o Cliente pode responder à Análise pós-emissão.',
-        });
-        return;
-      }
-      if (!membership) {
-        res.status(403).json({ error: 'Acesso negado: você não é membro deste contrato.' });
-        return;
-      }
-    } else {
-      const internalRoles =
-        stage === ApprovalStage.APROVACAO
-          ? ['GESTOR', 'COORDENADOR']
-          : ['GESTOR', 'COORDENADOR', 'ENGENHEIRO'];
-      if (!membership || !internalRoles.includes(membership.role) || isClient) {
-        res.status(403).json({
-          error: 'Acesso negado: Perfil insuficiente para realizar esta aprovação interna.',
-        });
-        return;
-      }
-    }
-
-    // ── TRANSIÇÃO DE ESTADO DA MÁQUINA ────────────────────────────────────
-    // Define o novo status da revisão e se um próximo carimbo deve ser criado
-    // (nunca sobrescreve o carimbo atual: cada transição cria um registro novo).
-    let nextRevisionStatus: RevisionStatus = workflow.revision.status;
-    let nextStage: ApprovalStage | null = null;
-
-    if (stage === ApprovalStage.VERIFICACAO) {
-      if (status === ApprovalStatus.APROVADO) {
-        // Verificação limpa → avança para o Carimbo 2 (Coordenação)
-        nextRevisionStatus = RevisionStatus.EM_REVISAO;
-        nextStage = ApprovalStage.APROVACAO;
-      } else {
-        // Retorno ao autor → Revisão Verificação
-        nextRevisionStatus = RevisionStatus.REJEITADO;
-      }
-    } else if (stage === ApprovalStage.APROVACAO) {
-      if (status === ApprovalStatus.APROVADO) {
-        // Coordenação aprovou limpo → documento trava, aguardando GRD
-        nextRevisionStatus = RevisionStatus.APROVADO;
-      } else {
-        // Retorno ao autor → Revisão Aprovação
-        nextRevisionStatus = RevisionStatus.REJEITADO;
-      }
-    } else {
-      // CLIENTE — avaliação final pós-emissão
-      if (status === ApprovalStatus.APROVADO) {
-        nextRevisionStatus = RevisionStatus.APROVADO;
-      } else {
-        // Aprovado com comentários ou reprovado → exige nova versão oficial
-        nextRevisionStatus = RevisionStatus.REJEITADO;
-      }
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await tx.approvalWorkflow.update({
-        where: { id: approvalId },
-        data: {
-          status: actionWorkflow,
-          reviewer: { connect: { id: userId } },
-          reviewedAt: new Date(),
-          comments: actionComments,
-          commentedFileUrl: commentedFileUrl,
-          isClient: isClient,
-        }
-      });
-
-      await tx.revision.update({
-        where: { id: workflow.revisionId },
-        data: { status: nextRevisionStatus }
-      });
-
-      // Gera o próximo carimbo PENDENTE (novo registro — histórico preservado)
-      if (nextStage) {
-        await tx.approvalWorkflow.create({
-          data: {
-            revisionId: workflow.revisionId,
-            requesterId: workflow.requesterId,
-            stage: nextStage,
-            status: ApprovalStatus.PENDENTE,
+    await runWithTenant(
+      { userId, contractId: scope.contractId, organizationId: scope.organizationId },
+      async () => {
+        const workflow = await prisma.approvalWorkflow.findUnique({
+          where: { id: approvalId },
+          include: {
+            revision: {
+              include: {
+                document: true,
+                approvalWorkflows: { orderBy: { requestedAt: 'asc' } }
+              }
+            }
           }
         });
+
+        if (!workflow) {
+          res.status(404).json({ error: 'Fluxo de aprovação não encontrado.' });
+          return;
+        }
+
+        if (workflow.status !== ApprovalStatus.PENDENTE) {
+          res.status(400).json({ error: 'Este carimbo já foi processado anteriormente.' });
+          return;
+        }
+
+        const contractId = workflow.revision.document.contractId;
+
+        // ÉPICO 10: Identificação de ator — membros externos (Cliente) marcados com isClient
+        const actor = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { isClient: true }
+        });
+        const isClient = actor?.isClient ?? false;
+
+        const membership = await prisma.contractMembership.findUnique({
+          where: { userId_contractId: { userId, contractId } }
+        });
+
+        // ── GATEKEEPER POR ESTÁGIO (PATCH 10.2 / Etapa 2.6) ──────────────────
+        // Análise do Cliente: SOMENTE o ator externo (isClient: true) responde.
+        // Carimbos internos:
+        //   VERIFICACAO → Time interno (ENGENHEIRO/GESTOR/COORDENADOR)
+        //   APROVACAO   → Coordenação (GESTOR/COORDENADOR apenas)
+        const stage = workflow.stage;
+
+        if (stage === ApprovalStage.CLIENTE) {
+          // Isolamento multi-tenant: o Cliente precisa ser membro do contrato do documento
+          if (!isClient) {
+            res.status(403).json({
+              error: 'Acesso negado: apenas o Cliente pode responder à Análise pós-emissão.',
+            });
+            return;
+          }
+          if (!membership) {
+            res.status(403).json({ error: 'Acesso negado: você não é membro deste contrato.' });
+            return;
+          }
+        } else {
+          const internalRoles =
+            stage === ApprovalStage.APROVACAO
+              ? ['GESTOR', 'COORDENADOR']
+              : ['GESTOR', 'COORDENADOR', 'ENGENHEIRO'];
+          if (!membership || !internalRoles.includes(membership.role) || isClient) {
+            res.status(403).json({
+              error: 'Acesso negado: Perfil insuficiente para realizar esta aprovação interna.',
+            });
+            return;
+          }
+        }
+
+        // ── TRANSIÇÃO DE ESTADO DA MÁQUINA ────────────────────────────────
+        // Define o novo status da revisão e se um próximo carimbo deve ser criado
+        // (nunca sobrescreve o carimbo atual: cada transição cria um registro novo).
+        let nextRevisionStatus: RevisionStatus = workflow.revision.status;
+        let nextStage: ApprovalStage | null = null;
+
+        if (stage === ApprovalStage.VERIFICACAO) {
+          if (status === ApprovalStatus.APROVADO) {
+            // Verificação limpa → avança para o Carimbo 2 (Coordenação)
+            nextRevisionStatus = RevisionStatus.EM_REVISAO;
+            nextStage = ApprovalStage.APROVACAO;
+          } else {
+            // Retorno ao autor → Revisão Verificação
+            nextRevisionStatus = RevisionStatus.REJEITADO;
+          }
+        } else if (stage === ApprovalStage.APROVACAO) {
+          if (status === ApprovalStatus.APROVADO) {
+            // Coordenação aprovou limpo → documento trava, aguardando GRD
+            nextRevisionStatus = RevisionStatus.APROVADO;
+          } else {
+            // Retorno ao autor → Revisão Aprovação
+            nextRevisionStatus = RevisionStatus.REJEITADO;
+          }
+        } else {
+          // CLIENTE — avaliação final pós-emissão
+          if (status === ApprovalStatus.APROVADO) {
+            nextRevisionStatus = RevisionStatus.APROVADO;
+          } else {
+            // Aprovado com comentários ou reprovado → exige nova versão oficial
+            nextRevisionStatus = RevisionStatus.REJEITADO;
+          }
+        }
+
+        await prisma.$transaction(async (tx) => {
+          await tx.approvalWorkflow.update({
+            where: { id: approvalId },
+            data: {
+              status: actionWorkflow,
+              reviewer: { connect: { id: userId } },
+              reviewedAt: new Date(),
+              comments: actionComments,
+              commentedFileUrl: commentedFileUrl,
+              isClient: isClient,
+            }
+          });
+
+          await tx.revision.update({
+            where: { id: workflow.revisionId },
+            data: { status: nextRevisionStatus }
+          });
+
+          // Gera o próximo carimbo PENDENTE (novo registro — histórico preservado)
+          if (nextStage) {
+            await tx.approvalWorkflow.create({
+              data: {
+                revisionId: workflow.revisionId,
+                requesterId: workflow.requesterId,
+                stage: nextStage,
+                status: ApprovalStatus.PENDENTE,
+              }
+            });
+          }
+        });
+
+        // ÉPICO 12: Trilha de Auditoria — Aprovação/Rejeição de revisão
+        AuditService.log({
+          userId,
+          contractId,
+          action: `APPROVAL_${status}`,
+          entity: 'ApprovalWorkflow',
+          entityId: approvalId,
+          details: {
+            revisionId: workflow.revisionId,
+            documentId: workflow.revision.document.id,
+            codigoDocumento: workflow.revision.document.codigoDocumento,
+            versionLabel: workflow.revision.versionLabel,
+            stage,
+            previousStatus: workflow.status,
+            newRevisionStatus: nextRevisionStatus,
+            hasComments: !!actionComments,
+            hasCommentedFile: !!commentedFileUrl,
+            isClient,
+          },
+          ipAddress: req.ip ?? null,
+        });
+
+        res.status(200).json({
+          message: `Documento processado como ${status} com sucesso.`,
+          stage: stage,
+        });
       }
-    });
-
-    // ÉPICO 12: Trilha de Auditoria — Aprovação/Rejeição de revisão
-    AuditService.log({
-      userId,
-      contractId,
-      action: `APPROVAL_${status}`,
-      entity: 'ApprovalWorkflow',
-      entityId: approvalId,
-      details: {
-        revisionId: workflow.revisionId,
-        documentId: workflow.revision.document.id,
-        codigoDocumento: workflow.revision.document.codigoDocumento,
-        versionLabel: workflow.revision.versionLabel,
-        stage,
-        previousStatus: workflow.status,
-        newRevisionStatus: nextRevisionStatus,
-        hasComments: !!actionComments,
-        hasCommentedFile: !!commentedFileUrl,
-        isClient,
-      },
-      ipAddress: req.ip ?? null,
-    });
-
-    res.status(200).json({
-      message: `Documento processado como ${status} com sucesso.`,
-      stage: stage,
-    });
+    );
   } catch (error: any) {
     if (error?.name === 'ZodError') {
       res.status(400).json({ error: error.issues?.map((i: any) => i.message).join('; ') || 'Payload inválido.' });

@@ -48,7 +48,20 @@ export function getTenantOrganizationId(): number | undefined {
  * O middleware de autenticação usa este helper para envolver o `next()` do
  * Express, garantindo que o handler e todas as suas queries herdaram o
  * contexto via AsyncLocalStorage.
+ *
+ * IMPORTANTE (Fase 3.4): os hooks de query do Prisma (`$allOperations`) são
+ * executados de forma LAZY — no momento em que a promise da query é
+ * aguardada (`then`), não quando o delegate é chamado. Um callback síncrono
+ * que apenas retorna a PrismaPromise faria o hook rodar FORA do contexto
+ * ALS (depois que `tenantStorage.run` já terminou), desativando a injeção
+ * automática de tenant e o `set_config` do RlsPool. Por isso o resultado de
+ * `fn` é sempre adotado dentro de uma promise nativa criada AQUI DENTRO do
+ * contexto — garantindo que a cadeia da query (hook + checkout do pool)
+ * herde o AsyncLocalStorage correto, independentemente do estilo do caller.
  */
-export function runWithTenant<T>(ctx: TenantContext, fn: () => T): T {
-  return tenantStorage.run(ctx, fn);
+export function runWithTenant<T>(ctx: TenantContext, fn: () => T): Promise<Awaited<T>> {
+  // A promise nativa criada dentro de `run` achata T (Awaited) e garante que a
+  // adoção da PrismaPromise — onde o hook de query é executado — ocorra ainda
+  // dentro do AsyncLocalStorage. O cast é seguro: o runtime já achata T.
+  return tenantStorage.run(ctx, async () => fn()) as Promise<Awaited<T>>;
 }

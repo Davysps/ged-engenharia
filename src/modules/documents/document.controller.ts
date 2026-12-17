@@ -1,6 +1,11 @@
 import type { Request, Response } from 'express';
 import { Prisma, RevisionStatus, ApprovalStatus, ApprovalStage, DocumentOcrStatus } from '@prisma/client';
 import { prisma } from '../../prisma';
+import { runWithTenant } from '../../lib/tenantContext';
+import {
+  resolveContractScope,
+  resolveDocumentScope,
+} from '../../lib/db/adminBootstrap';
 import { generatePresignedUploadUrl, resolveFileReferences, uploadFileToS3 } from '../../services/s3.service';
 import type { AuthRequest } from '../../middlewares/auth.middleware';
 import { sendToOcrQueue } from '../../services/sqs.service';
@@ -779,31 +784,41 @@ export const updateMetadataWebhook = async (req: Request, res: Response): Promis
       const documentId = Number(body.documentId ?? id);
       const status = body.status === 'FAILED' ? DocumentOcrStatus.FAILED : DocumentOcrStatus.COMPLETED;
 
-      const updated = await prisma.$transaction(async (tx) => {
-        // 1. Grava o texto extraído na revisão correspondente
-        const existingRevision = await tx.revision.findFirst({
-          where: { id: revisionId, documentId },
-          select: { id: true },
-        });
-        if (!existingRevision) {
-          throw new Error('REVISION_DOCUMENT_MISMATCH');
-        }
+      const scope = await resolveDocumentScope(documentId);
+      if (!scope) {
+        res.status(404).json({ error: 'Revisão não encontrada para este documento.' });
+        return;
+      }
 
-        const revision = await tx.revision.update({
-          where: { id: revisionId },
-          data: { extractedText: body.extractedText ?? null },
-          select: { id: true, documentId: true },
-        });
+      const updated = await runWithTenant(
+        { contractId: scope.contractId, organizationId: scope.organizationId },
+        () =>
+          prisma.$transaction(async (tx) => {
+            // 1. Grava o texto extraído na revisão correspondente
+            const existingRevision = await tx.revision.findFirst({
+              where: { id: revisionId, documentId },
+              select: { id: true },
+            });
+            if (!existingRevision) {
+              throw new Error('REVISION_DOCUMENT_MISMATCH');
+            }
 
-        // 2. Atualiza o status de OCR do documento (mantém o Document como fonte
-        //    para a exibição do badge de OCR no detalhamento)
-        const updatedDocument = await tx.document.update({
-          where: { id: Number(documentId) },
-          data: { ocrStatus: status as DocumentOcrStatus },
-        });
+            const revision = await tx.revision.update({
+              where: { id: revisionId },
+              data: { extractedText: body.extractedText ?? null },
+              select: { id: true, documentId: true },
+            });
 
-        return { revision, updatedDocument };
-      });
+            // 2. Atualiza o status de OCR do documento (mantém o Document como fonte
+            //    para a exibição do badge de OCR no detalhamento)
+            const updatedDocument = await tx.document.update({
+              where: { id: Number(documentId) },
+              data: { ocrStatus: status as DocumentOcrStatus },
+            });
+
+            return { revision, updatedDocument };
+          })
+      );
 
       res.status(200).json(updated);
     } catch (error) {
@@ -820,15 +835,25 @@ export const updateMetadataWebhook = async (req: Request, res: Response): Promis
   // ── FORMATO LEGADO (ÉPICO 5): { ocrStatus, metadata } ──
   const { ocrStatus, metadata } = body;
   try {
-    const updatedDocument = await prisma.document.update({
-      where: { id: Number(id) },
-      data: {
-        ocrStatus: ocrStatus as DocumentOcrStatus,
-        projectNumber: metadata?.projectNumber,
-        extractedRevision: metadata?.revision,
-        extractedMetadata: metadata?.rawTextractPayload,
-      },
-    });
+    const documentId = Number(id);
+    const scope = await resolveDocumentScope(documentId);
+    if (!scope) {
+      throw new Error('DOCUMENT_NOT_FOUND');
+    }
+
+    const updatedDocument = await runWithTenant(
+      { contractId: scope.contractId, organizationId: scope.organizationId },
+      () =>
+        prisma.document.update({
+          where: { id: documentId },
+          data: {
+            ocrStatus: ocrStatus as DocumentOcrStatus,
+            projectNumber: metadata?.projectNumber,
+            extractedRevision: metadata?.revision,
+            extractedMetadata: metadata?.rawTextractPayload,
+          },
+        })
+    );
 
     res.status(200).json(updatedDocument);
   } catch (error) {
@@ -868,11 +893,21 @@ export const listDocuments = async (req: AuthRequest, res: Response): Promise<vo
     // Validação Zod dos query params de busca avançada (busca, disciplinaId, pacoteId)
     const filters = documentListQuerySchema.parse(req.query);
 
-    // PATCH 10.4: Cliente só lista documentos que chegaram ao estágio CLIENTE.
-    const isClient = await getActorIsClient(userId);
+    const scope = await resolveContractScope(contractId);
+    if (!scope) {
+      res.status(403).json({ error: 'Acesso negado a este contrato.' });
+      return;
+    }
 
-    // Delega a query + verificação de RBAC (multi-tenant) para o service
-    const documents = await DocumentService.listDocuments(contractId, userId, filters, { isClient });
+    // PATCH 10.4: Cliente só lista documentos que chegaram ao estágio CLIENTE.
+    const documents = await runWithTenant(
+      { userId, contractId, organizationId: scope.organizationId },
+      async () => {
+        const isClient = await getActorIsClient(userId);
+        // Delega a query + verificação de RBAC (multi-tenant) para o service
+        return DocumentService.listDocuments(contractId, userId, filters, { isClient });
+      }
+    );
 
     res.status(200).json(documents);
   } catch (error: any) {

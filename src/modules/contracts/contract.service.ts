@@ -2,6 +2,13 @@ import type { ContractRole, Prisma } from '@prisma/client';
 import { prisma } from '../../prisma';
 import { SubscriptionService } from '../subscriptions/subscription.service';
 
+function isUniqueConstraintViolation(error: unknown, field: string): boolean {
+  const candidate = error as { code?: unknown; meta?: unknown; message?: unknown } | null;
+  if (!candidate || candidate.code !== 'P2002') return false;
+  const details = `${JSON.stringify(candidate.meta ?? {})} ${String(candidate.message ?? '')}`.toLowerCase();
+  return details.includes(field.toLowerCase());
+}
+
 export interface ContractInput {
   nome: string;
   codigo: string;
@@ -177,19 +184,28 @@ export class ContractService {
     });
     if (codigoOwner) throw new ContractCodigoConflictError();
 
-    return prisma.contract.create({
-      data: {
-        nome: data.nome,
-        codigo: data.codigo,
-        clientId: client.id,
-        projectId: data.projectId ?? null,
-        descricao: data.descricao ?? null,
-        // Quem cria o contrato passa a ser o gestor dele (mantém o modelo de
-        // autorização por ContractMembership coerente com a criação).
-        memberships: { create: { userId, role: 'GESTOR' } },
-      },
-      include: contractInclude,
-    });
+    try {
+      return await prisma.contract.create({
+        data: {
+          nome: data.nome,
+          codigo: data.codigo,
+          clientId: client.id,
+          projectId: data.projectId ?? null,
+          descricao: data.descricao ?? null,
+          // Quem cria o contrato passa a ser o gestor dele (mantém o modelo de
+          // autorização por ContractMembership coerente com a criação).
+          memberships: { create: { userId, role: 'GESTOR' } },
+        },
+        include: contractInclude,
+      });
+    } catch (error) {
+      // Código do contrato é único globalmente; sob RLS o SELECT acima só
+      // enxerga a própria organização, então o conflito cross-org vem da constraint.
+      if (isUniqueConstraintViolation(error, 'codigo')) {
+        throw new ContractCodigoConflictError();
+      }
+      throw error;
+    }
   }
 
   static async update(contractId: number, data: ContractUpdateInput, clientId: number) {

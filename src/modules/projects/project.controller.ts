@@ -2,6 +2,11 @@ import { Response } from 'express';
 import { prisma } from '../../prisma';
 import type { ContractMembership } from '@prisma/client';
 import type { AuthRequest } from '../../middlewares/auth.middleware';
+import { runWithTenant } from '../../lib/tenantContext';
+import {
+  findContractMembershipOrganizationIds,
+  resolveContractScope,
+} from '../../lib/db/adminBootstrap';
 import { listDocuments } from '../documents/document.controller';
 
 /**
@@ -110,30 +115,35 @@ export const getProjects = async (req: AuthRequest, res: Response): Promise<void
     // ISOLAMENTO MULTI-TENANT: apenas contratos onde o usuário é membro
     // Se organizationId for fornecido, restringe os clientes pertencentes a essa organização
     const organizationId = req.organizationId;
-    const whereClause: any = { userId };
-    if (organizationId) {
-      whereClause.contract = {
-        client: {
-          organizationId,
-        },
-      };
-    }
+    const organizationIds = organizationId
+      ? [organizationId]
+      : await findContractMembershipOrganizationIds(userId);
 
-    const memberships = await prisma.contractMembership.findMany({
-      where: whereClause,
-      include: {
-        contract: {
-          include: {
-            client: true,
-            project: true,
+    const memberships: MembershipWithHierarchy[] = [];
+    for (const orgId of organizationIds) {
+      const rows = await runWithTenant({ userId, organizationId: orgId }, () =>
+        prisma.contractMembership.findMany({
+          where: {
+            userId,
+            contract: { client: { organizationId: orgId } },
           },
-        },
-      },
-      orderBy: { contract: { nome: 'asc' } },
-    });
+          include: {
+            contract: {
+              include: {
+                client: true,
+                project: true,
+              },
+            },
+          },
+          orderBy: { contract: { nome: 'asc' } },
+        })
+      );
+      memberships.push(...(rows as MembershipWithHierarchy[]));
+    }
+    memberships.sort((a, b) => a.contract.nome.localeCompare(b.contract.nome, 'pt-BR'));
 
     // Árvore hierárquica completa: Clientes > Projetos > Contratos
-    res.status(200).json(buildHierarchyTree(memberships as MembershipWithHierarchy[]));
+    res.status(200).json(buildHierarchyTree(memberships));
   } catch (error) {
     console.error('[GED Engenharia] Erro ao buscar a hierarquia de contratos:', error);
     res.status(500).json({ error: 'Erro interno do servidor ao acessar os contratos.' });
@@ -155,23 +165,33 @@ export const getProjectById = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    const project = await prisma.contract.findFirst({
-      where: {
-        id: projectId,
-        memberships: {
-          some: {
-            userId: userId
+    const scope = await resolveContractScope(projectId);
+    if (!scope) {
+      res.status(403).json({ error: 'Acesso negado ou projeto não encontrado.' });
+      return;
+    }
+
+    const project = await runWithTenant(
+      { userId, contractId: scope.contractId, organizationId: scope.organizationId },
+      () =>
+        prisma.contract.findFirst({
+          where: {
+            id: projectId,
+            memberships: {
+              some: {
+                userId: userId
+              }
+            }
+          },
+          include: {
+            client: true,
+            memberships: {
+              where: { userId: userId },
+              select: { role: true }
+            }
           }
-        }
-      },
-      include: {
-        client: true,
-        memberships: {
-          where: { userId: userId },
-          select: { role: true }
-        }
-      }
-    });
+        })
+    );
 
     if (!project) {
       res.status(403).json({ error: 'Acesso negado ou projeto não encontrado.' });

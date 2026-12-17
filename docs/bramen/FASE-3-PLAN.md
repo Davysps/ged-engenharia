@@ -23,10 +23,10 @@
 
 | Item | Descrição | Status |
 |------|-----------|--------|
-| **RLS em runtime** | Trocar `DATABASE_URL` para role `bramen_app` (NOBYPASSRLS) | 🔄 Pendente |
-| **Middleware RLS context** | Definir `app.organization_id`/`app.contract_id` por transação | 🔄 Pendente |
-| **Pool admin para login** | Pool privilegiado para bootstrap (User/memberships antes de org ativa) | 🔄 Pendente |
-| **Workers com RLS** | `withRlsContext` em todos os workers (OCR, GRD, webhook) | 🔄 Pendente |
+| **RLS em runtime** | Trocar `DATABASE_URL` para role `bramen_app` (NOBYPASSRLS) | ✅ Concluído |
+| **Middleware RLS context** | Definir `app.organization_id`/`app.contract_id` via `set_config` no checkout (RlsPool) + `SET LOCAL` (withRlsContext) | ✅ Concluído |
+| **Pool admin para login** | Pool privilegiado (`adminPrisma` via `ADMIN_DATABASE_URL`) para bootstrap (User/memberships antes de org ativa) | ✅ Concluído |
+| **Workers com RLS** | `withRlsContext` em todos os workers (OCR, GRD, webhook) | ✅ Concluído (workers usam pool normal + RlsPool) |
 
 ---
 
@@ -151,13 +151,18 @@ model Revision {
 - [x] Implementar check-in/check-out (`POST /documents/:id/revisions/:revId/checkout|checkin`) com lock exclusivo na revisão mais recente editável, bloqueio de upload/correção por outro usuário, RBAC e auditoria (`REVISION_CHECKOUT`/`REVISION_CHECKIN`); remoção de tipo em uso retorna `409 DOCUMENT_TYPE_IN_USE`
 - [x] Testes: unitários de numeração/metadados, integração `document_control.test.ts` (7 testes, isolamento cross-tenant/BAC negativos); suíte backend completa 21 arquivos / 147 testes verdes; cobertura dos arquivos novos ≥ 85%
 
-### Etapa 3.4 — RLS Runtime Enablement (1-2 dias) — **CRÍTICO PARA STAGING**
-- [ ] Criar pool administrativo separado (`src/lib/db/adminPool.ts`)
-- [ ] Atualizar `verifyToken` middleware para chamar `set_config` via `$transaction` no início de cada request autenticado
-- [ ] Atualizar `requireContractMembership` / `requireDocumentMembership` para definir contexto RLS
-- [ ] Atualizar workers (OCR, GRD, webhook) para usar `withRlsContext`
-- [ ] Criar script de setup do role `bramen_app` no banco de staging/prod
-- [ ] Testes de integração RLS (suite `rls_policies` já existe)
+### Etapa 3.4 — RLS Runtime Enablement (1-2 dias) — **CRÍTICO PARA STAGING** ✅
+- [x] Criar pool administrativo separado (`src/lib/db/adminPool.ts`) + `adminBootstrap.ts` helpers
+- [x] `RlsPool` aplica contexto de tenant no checkout via `set_config(..., false)` lendo `tenantStorage` em ALS; reset no release (`RESET_CONTEXT_SQL`); erro no reset → conexão destruída
+- [x] `withRlsContext` (`SET LOCAL`) mantido para jobs/workers
+- [x] `adminPrisma` (`ADMIN_DATABASE_URL ?? DATABASE_URL`) apenas para bootstrap estreito de escopo; autorização/dados sempre por `prisma` sob RLS
+- [x] `PrismaPg` criado com `{ disposeExternalPool: true }` em `src/prisma.ts` e `src/lib/db/adminPool.ts`
+- [x] `verifyToken` + middlewares de escopo (`requireContractMembership`, `requireDocumentMembership`, `requireDocumentMembershipOrClient`, `requireOrganizationMembership`) resolvem escopo via `adminBootstrap` e validam membership/`next()` em `runWithTenant`
+- [x] Controllers de approvals/projects/timesheets/documents/transmittals, services de clients/invitations/contracts/organizations/portal atualizados
+- [x] Script `scripts/setup-rls-role.ts` idempotente (role `bramen_app` LOGIN NOBYPASSRLS, grants DML/sequences, verifica `rolsuper=false`/`rolbypassrls=false`); npm script `rls:setup-role`; `.env.example` atualizado
+- [x] **Bug crítico corrigido**: `runWithTenant` reescrito para ser ALS-safe — hooks de query do Prisma (`$allOperations`) rodam LAZY (no `then`/`await`, não na chamada do delegate); nova implementação: `tenantStorage.run(ctx, async () => fn()) as Promise<Awaited<T>>` — a adoção da PrismaPromise ocorre dentro do contexto, garantindo injeção da extensão E `set_config` do RlsPool com contexto correto. Validado empiricamente com probes; suíte completa verde.
+- [x] Testes de integração RLS: `tests/integration/rls_runtime.test.ts` com swap REAL de role NOBYPASSRLS (fase 1: owner + seed + provisiona role efêmera; fase 2: reimport dinâmico + testes HTTP positivos/negativos + RLS fail-closed direto no Prisma); 46 testes passam
+- [x] Testes unitários de cobertura: `tests/unit/auth-middleware-errors.test.ts` (31 testes, branches de erro); suíte completa 23 arquivos / 224 testes + 1 skipped, verde
 
 ### Etapa 3.5 — Frontend: Document Types UI (2-3 dias)
 - [ ] Página de gestão de tipos de documento (listar, criar, editar, excluir)
@@ -203,5 +208,7 @@ model Revision {
 2. **Etapa 3.1**: Atualizar `schema.prisma` + gerar migration ✅ (feito — `174a4c7` + complemento RLS `c9e2d5a`)
 3. **Etapa 3.2**: Backend Document Types CRUD ✅ (feito — `c781d11`)
 4. **Etapa 3.3**: Backend Revision Enhancements ✅ (feito)
-5. **Etapa 3.4**: RLS Runtime Enablement (próxima)
-6. **Commit + push** de cada etapa + CI verde
+5. **Etapa 3.4**: RLS Runtime Enablement ✅ (concluída — commit pendente)
+6. **Etapa 3.5**: Frontend: Document Types UI (próxima)
+7. **Etapa 3.6**: Frontend: Viewer & MDR 2.0
+8. **Commit + push** de cada etapa + CI verde

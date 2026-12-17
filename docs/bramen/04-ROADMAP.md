@@ -166,9 +166,6 @@ o portal (DEC-022).
 verdes, typecheck/lint/build limpos. Aguardando OK do usuário para merge na `main`.
 
 **Pendências conhecidas (não bloqueiam o merge da Fase 1):**
-- RLS em runtime: falta trocar o `DATABASE_URL` para o role `bramen_app` e propagar o contexto por transação
-  em todas as rotas/workers (pré-requisito do deploy de staging, DEC-021). Hoje a defesa ativa é a validação
-  server-side de membership; o SQL/role/testes de RLS já estão prontos.
 - `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.
 - Migrations reproduzem o schema em banco vazio; o banco de desenvolvimento segue com `db push` +
   `prisma db execute` do SQL de RLS (baseline documentado em `05-DECISOES.md`).
@@ -202,6 +199,18 @@ check-out/check-in de revisão (`/documents/:id/revisions/:revId/checkout|checki
 exclusivo, RBAC interno, bloqueio de edição por terceiros e auditoria; `Document.documentTypeId`
 (migration `20261216100000_fase3_document_type_link`, ON DELETE RESTRICT → `409 DOCUMENT_TYPE_IN_USE`).
 Suíte backend: 21 arquivos / 147 testes verdes.
+
+Etapa 3.4 **CONCLUÍDA** (RLS Runtime Enablement): `RlsPool` aplica contexto tenant no checkout via
+`set_config(..., false)` lendo ALS + reset no release (erro no reset → conexão destruída);
+`withRlsContext` (`SET LOCAL`) para workers; `adminPrisma` (`ADMIN_DATABASE_URL`/BYPASSRLS) apenas
+para bootstrap estreito; autorização/dados sempre via `prisma` sob RLS; `PrismaPg` com
+`disposeExternalPool: true`; middlewares de escopo resolvem escopo via `adminBootstrap` + `runWithTenant`;
+script `rls:setup-role` idempotente para role `bramen_app` (NOBYPASSRLS); **bug crítico ALS corrigido**:
+`runWithTenant` reescrito para adotar `PrismaPromise` dentro do contexto ALS (hooks lazy do Prisma);
+teste de integração `rls_runtime.test.ts` com swap REAL de role NOBYPASSRLS (46 testes HTTP positivos/
+negativos + RLS fail-closed direto no Prisma); testes unitários de cobertura `auth-middleware-errors.test.ts`
+(31 testes, branches de erro); suíte completa 23 arquivos / 224 testes + 1 skipped, verde; coverage ≥80%
+nos arquivos alterados.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

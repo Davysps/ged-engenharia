@@ -1,5 +1,8 @@
 import { Request, Response } from 'express';
 import { prisma } from '../../prisma';
+import { adminPrisma } from '../../lib/db/adminPool';
+import { runWithTenant } from '../../lib/tenantContext';
+import { findUserOrganizationIds } from '../../lib/db/adminBootstrap';
 import { z } from 'zod';
 import type { AuthRequest } from '../../middlewares/auth.middleware';
 
@@ -17,22 +20,33 @@ export const listUserOrganizations = async (req: AuthRequest, res: Response): Pr
       return;
     }
 
-    const memberships = await prisma.organizationMembership.findMany({
-      where: { userId },
-      include: {
-        organization: {
-          select: {
-            id: true,
-            nome: true,
-            slug: true,
-            cnpj: true,
-            ativo: true,
-            createdAt: true,
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const organizationIds = await findUserOrganizationIds(userId);
+    const memberships = (
+      await Promise.all(
+        organizationIds.map((organizationId) =>
+          runWithTenant({ userId, organizationId }, () =>
+            prisma.organizationMembership.findMany({
+              where: { userId, organizationId },
+              include: {
+                organization: {
+                  select: {
+                    id: true,
+                    nome: true,
+                    slug: true,
+                    cnpj: true,
+                    ativo: true,
+                    createdAt: true,
+                  },
+                },
+              },
+              orderBy: { createdAt: 'desc' },
+            })
+          )
+        )
+      )
+    )
+      .flat()
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
     const organizations = memberships.map((m) => ({
       ...m.organization,
@@ -62,21 +76,23 @@ export const createOrganization = async (req: AuthRequest, res: Response): Promi
 
     const { nome, slug, cnpj } = parsed.data;
 
-    const existingSlug = await prisma.organization.findUnique({ where: { slug } });
+    const existingSlug = await adminPrisma.organization.findUnique({ where: { slug } });
     if (existingSlug) {
       res.status(409).json({ error: 'Este slug já está em uso por outra organização.' });
       return;
     }
 
     if (cnpj) {
-      const existingCnpj = await prisma.organization.findUnique({ where: { cnpj } });
+      const existingCnpj = await adminPrisma.organization.findUnique({ where: { cnpj } });
       if (existingCnpj) {
         res.status(409).json({ error: 'Este CNPJ já está cadastrado.' });
         return;
       }
     }
 
-    const org = await prisma.$transaction(async (tx) => {
+    // Bootstrap de um novo tenant: a organização ainda não existe no contexto
+    // de RLS, então a criação usa o pool administrativo (DEC-023).
+    const org = await adminPrisma.$transaction(async (tx) => {
       const created = await tx.organization.create({
         data: {
           nome,
