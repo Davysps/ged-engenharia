@@ -5,7 +5,7 @@
  * tela-cheia com split-view: visualizador de PDF à esquerda + dock lateral
  * retrátil à direita com metadados, histórico de revisões e ações rápidas.
  */
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import {
   X,
   Download,
@@ -23,8 +23,17 @@ import {
   PanelRightClose,
   PanelRightOpen,
   ExternalLink,
+  GitCompareArrows,
+  Loader2,
 } from 'lucide-react';
 import type { RevisionStatus } from '../../../types/prisma-types';
+import { getViewerFileKind } from '../viewer/lib/fileKind';
+import { RevisionCompareModal } from '../viewer/components/RevisionCompareModal';
+
+// PDF.js e three.js são carregados sob demanda (chunks separados) apenas
+// quando o tipo do arquivo exige, mantendo o bundle inicial leve.
+const PdfViewer = lazy(() => import('../viewer/components/PdfViewer'));
+const DxfViewer = lazy(() => import('../viewer/components/DxfViewer'));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tipos
@@ -38,14 +47,18 @@ export interface ViewerRevision {
   fileSize?: number;
   status?: RevisionStatus;
   createdAt?: string;
+  /** Texto extraído pelo worker OCR/PyMuPDF (usado na comparação de revisões). */
+  extractedText?: string | null;
 }
 
 export interface ViewerDocument {
   id: number;
+  contractId?: number;
   codigoDocumento: string;
   titulo: string;
   disciplina?: string;
   workPackage?: string;
+  tipoDocumento?: string;
 }
 
 interface DocumentViewerProps {
@@ -146,6 +159,14 @@ function MetadataTab({
               <span className="text-[10px] text-slate-400 uppercase tracking-wider">Título</span>
               <span className="text-sm font-medium text-slate-700 leading-snug">{doc.titulo}</span>
             </div>
+            {doc.tipoDocumento && (
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider">Tipo de Documento</span>
+                <span className="inline-block w-fit px-2 py-0.5 bg-emerald-50 text-emerald-700 text-[11px] rounded font-medium">
+                  {doc.tipoDocumento}
+                </span>
+              </div>
+            )}
             {doc.disciplina && (
               <div className="flex flex-col gap-0.5">
                 <span className="text-[10px] text-slate-400 uppercase tracking-wider">Disciplina</span>
@@ -328,10 +349,18 @@ export function DocumentViewer({
 }: DocumentViewerProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<SideTab>('info');
+  const [isCompareOpen, setIsCompareOpen] = useState(false);
 
   if (!isOpen || !fileUrl) return null;
 
   const hasRichData = !!(doc || currentRevision || allRevisions.length > 0);
+  const fileKind = getViewerFileKind(fileName, fileUrl);
+  const canCompare = allRevisions.length >= 2 && !!doc?.id;
+  const detailHref = doc
+    ? doc.contractId
+      ? `/contracts/${doc.contractId}/documents/${doc.id}`
+      : `/documentos/${doc.id}`
+    : null;
 
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-slate-900">
@@ -359,6 +388,18 @@ export function DocumentViewer({
 
         {/* Ações da toolbar */}
         <div className="flex items-center gap-1 shrink-0">
+          {canCompare && (
+            <button
+              type="button"
+              onClick={() => setIsCompareOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-slate-700 rounded-lg transition-colors"
+              title="Comparar revisões (texto e visual)"
+              data-testid="open-revision-compare"
+            >
+              <GitCompareArrows className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Comparar</span>
+            </button>
+          )}
           <a
             href={fileUrl}
             target="_blank"
@@ -406,24 +447,55 @@ export function DocumentViewer({
 
       {/* ── Área Principal: PDF + Dock Lateral ──────────────────────────── */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Visualizador PDF */}
-        <div className="flex-1 relative bg-slate-800 overflow-hidden">
-          <iframe
-            src={`${fileUrl}#toolbar=0&navpanes=0&scrollbar=1`}
-            className="w-full h-full border-none"
-            title={`Visualizando ${fileName}`}
-          />
-          {/* Overlay fullscreen hint */}
-          <a
-            href={fileUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="absolute bottom-4 right-4 flex items-center gap-1.5 px-3 py-1.5 bg-slate-900/80 text-white text-xs rounded-lg hover:bg-slate-900 transition-colors backdrop-blur-sm"
-            title="Abrir em tela cheia"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            Tela cheia
-          </a>
+        {/* Visualizador nativo (PDF.js / DXF three.js) com fallback iframe */}
+        <div className="flex-1 relative bg-slate-800 overflow-hidden" data-testid={`viewer-area-${fileKind}`}>
+          {fileKind === 'pdf' ? (
+            <Suspense
+              fallback={
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-800 text-slate-300">
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                  <span className="text-xs">Carregando viewer PDF.js...</span>
+                </div>
+              }
+            >
+              <PdfViewer
+                key={`${fileUrl}-${currentRevision?.id ?? 'rev'}`}
+                fileUrl={fileUrl}
+                fileName={fileName}
+                storageKey={`${doc?.id ?? 'doc'}:${currentRevision?.id ?? fileUrl}`}
+              />
+            </Suspense>
+          ) : fileKind === 'dxf' ? (
+            <Suspense
+              fallback={
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-800 text-slate-300">
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                  <span className="text-xs">Carregando viewer DXF...</span>
+                </div>
+              }
+            >
+              <DxfViewer key={fileUrl} fileUrl={fileUrl} fileName={fileName} />
+            </Suspense>
+          ) : (
+            <>
+              <iframe
+                src={`${fileUrl}#toolbar=0&navpanes=0&scrollbar=1`}
+                className="w-full h-full border-none"
+                title={`Visualizando ${fileName}`}
+              />
+              {/* Overlay fullscreen hint */}
+              <a
+                href={fileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="absolute bottom-4 right-4 flex items-center gap-1.5 px-3 py-1.5 bg-slate-900/80 text-white text-xs rounded-lg hover:bg-slate-900 transition-colors backdrop-blur-sm"
+                title="Abrir em tela cheia"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                Tela cheia
+              </a>
+            </>
+          )}
         </div>
 
         {/* Dock Lateral Retrátil */}
@@ -474,10 +546,10 @@ export function DocumentViewer({
             </div>
 
             {/* Rodapé com ação de Detalhamento */}
-            {doc && (
+            {doc && detailHref && (
               <div className="shrink-0 border-t border-slate-200 p-3">
                 <a
-                  href={`/contracts/${doc.id}/documents/${doc.id}`}
+                  href={detailHref}
                   className="flex items-center justify-between w-full px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors border border-blue-200"
                 >
                   <span>Ver ficha completa do documento</span>
@@ -488,6 +560,22 @@ export function DocumentViewer({
           </aside>
         )}
       </div>
+
+      {doc && (
+        <RevisionCompareModal
+          isOpen={isCompareOpen}
+          onClose={() => setIsCompareOpen(false)}
+          documentId={doc.id}
+          documentTitle={`${doc.codigoDocumento} — ${doc.titulo}`}
+          revisions={allRevisions.map((revision) => ({
+            id: revision.id,
+            versionLabel: revision.versionLabel,
+            filePath: revision.filePath,
+            extractedText: revision.extractedText,
+            createdAt: revision.createdAt,
+          }))}
+        />
+      )}
     </div>
   );
 }

@@ -9,13 +9,13 @@
 
 | Item | Descrição | Status |
 |------|-----------|--------|
-| **Tipos de documento + schema de metadados** | CRUD de tipos, validação dinâmica por contrato | 🔄 Planejado |
-| **Numeração configurável** | Padrões por tipo/contrato (ex: `DISC-PROJ-####`) | 🔄 Planejado |
-| **ISO 19650** | `informationState`, `suitabilityCode`, `classification` em Revision | 🔄 Planejado |
-| **Formatos A0–A4 + A1 eq.** | Campo `format` + validação de tamanho | 🔄 Planejado |
-| **Upload presigned SHA-256** | Já existe; adicionar páginas, check-in/out, Office→PDF, thumbnails | 🔄 Parcial |
-| **Viewer PDF.js + DXF** | Frontend: viewer nativo, markup/redlining, comparação revs | 🔄 Planejado |
-| **MDR 2.0** | Import/export, busca full-text PT-BR | 🔄 Parcial |
+| **Tipos de documento + schema de metadados** | CRUD de tipos, validação dinâmica por contrato | ✅ Concluído (3.1–3.5) |
+| **Numeração configurável** | Padrões por tipo/contrato (ex: `DISC-PROJ-####`) | ✅ Concluído (3.2–3.3) |
+| **ISO 19650** | `informationState`, `suitabilityCode`, `classification` em Revision | ✅ Concluído (3.1/3.3) |
+| **Formatos A0–A4 + A1 eq.** | Campo `format` + validação de tamanho | ✅ Concluído (3.1/3.3) |
+| **Upload presigned SHA-256** | Já existe; adicionar páginas, check-in/out, Office→PDF, thumbnails | ✅ Concluído (3.3) |
+| **Viewer PDF.js + DXF** | Frontend: viewer nativo, markup/redlining, comparação revs | ✅ Concluído (3.6) |
+| **MDR 2.0** | Import/export, busca full-text PT-BR | ✅ Concluído (3.6) |
 
 ---
 
@@ -164,20 +164,22 @@ model Revision {
 - [x] Testes de integração RLS: `tests/integration/rls_runtime.test.ts` com swap REAL de role NOBYPASSRLS (fase 1: owner + seed + provisiona role efêmera; fase 2: reimport dinâmico + testes HTTP positivos/negativos + RLS fail-closed direto no Prisma); 46 testes passam
 - [x] Testes unitários de cobertura: `tests/unit/auth-middleware-errors.test.ts` (31 testes, branches de erro); suíte completa 23 arquivos / 224 testes + 1 skipped, verde
 
-### Etapa 3.5 — Frontend: Document Types UI (2-3 dias)
-- [ ] Página de gestão de tipos de documento (listar, criar, editar, excluir)
-- [ ] Editor de `numberingPattern` com preview
-- [ ] Editor de `metadataSchema` (JSON Schema builder ou textarea validado)
-- [ ] Integração no fluxo de criação de documento (selecionar tipo)
-- [ ] Testes Vitest + RTL
+### Etapa 3.5 — Frontend: Document Types UI (2-3 dias) ✅
+- [x] Página de gestão de tipos de documento (`/document-types`) — listar, criar, editar, excluir (com aviso de `409` quando em uso)
+- [x] Editor de `numberingPattern` com preview em tempo real (tokens `{DISC}`, `{PROJ}`, `{TIPO}`, `{SEQ}`/`{SEQ:0Nd}`)
+- [x] Editor de campos dinâmicos de metadados (string, number, boolean, enum, date) + `metadataSchema` JSON validado
+- [x] Integração no fluxo de criação de documento (`UploadForm` com seleção de tipo, numeração automática e metadados dinâmicos)
+- [x] `ContractRole` do frontend ampliado para incluir `DOC_CONTROL` (alinhado ao backend)
+- [x] Testes Vitest + RTL (`tests/documentTypes/*` e `tests/documents/UploadForm.documentTypes.test.tsx`), lint/build verdes
 
-### Etapa 3.6 — Frontend: Viewer & MDR 2.0 (2-3 dias)
-- [ ] Integrar PDF.js viewer (substituir/expandir `DocumentViewer.tsx`)
-- [ ] Suporte a DXF (three.js ou viewer especializado)
-- [ ] Markup/redlining básico (anotações sobre PDF)
-- [ ] Comparação de revisões (texto: diff; visual: overlay)
-- [ ] MDR import/export aprimorado (mapear colunas do Excel para campos)
-- [ ] Busca full-text PT-BR (já usa `extractedText` do worker)
+### Etapa 3.6 — Frontend: Viewer & MDR 2.0 (2-3 dias) ✅
+- [x] Integrar viewer PDF.js (`viewer/pdfjs.ts`, `PdfPageView`, `PdfViewer` com paginação, zoom e carregamento lazy)
+- [x] Suporte a DXF (`viewer/lib/dxf.ts` com `dxf-parser`, `DxfViewer` WebGL via three.js, pan/zoom/recentralizar e fallback de erro/download)
+- [x] Markup/redlining básico sobre PDF (retângulo, caneta e texto em coordenadas normalizadas; persistência local por revisão; desfazer/limpar)
+- [x] Comparação de revisões (diff textual com contagem de palavras + visual de PDFs lado a lado/sobreposição, fallback de extração via PDF.js para OCR pendente)
+- [x] MDR 2.0 no browser: exportação `.xlsx` com colunas configuráveis + metadados dinâmicos (`write-excel-file`) e importação com detecção/edição de mapeamento, preview validado e criação em lote de documentos casca (`read-excel-file`); `xlsx` vulnerável removido
+- [x] Busca full-text PT-BR no acervo: destaque tolerante a acentos/caixa (`documents/lib/search.ts`), banner de modo busca e filtros combinados
+- [x] Testes Vitest + RTL de libs puras, viewer, comparação, MDR e `DocumentList`; cobertura dos arquivos 3.6: 91,06% statements / 94,28% linhas; `npx tsc -b`, lint (0 erros), build e suíte frontend (24 arquivos / 137 testes) verdes
 
 ---
 
@@ -185,10 +187,10 @@ model Revision {
 
 | Dependência | Uso | Status |
 |-------------|-----|--------|
-| `pdfjs-dist` | PDF viewer | ⬜ Instalar |
-| `three.js` + `dxf-parser` | DXF viewer | ⬜ Instalar |
-| `diff` / `diff-match-patch` | Comparação de texto | ⬜ Instalar |
-| `zod-to-json-schema` | Metadata schema validation | ⬜ Instalar |
+| `pdfjs-dist` | PDF viewer e fallback de extração de texto | ✅ Instalado (`6.5.438`) |
+| `three` + `dxf-parser` | DXF viewer WebGL | ✅ Instalados (`0.187.0` / `1.1.2`) |
+| `diff` | Comparação de texto entre revisões | ✅ Instalado (`9.0.0`) |
+| `write-excel-file` + `read-excel-file` | Export/import MDR 2.0 no browser | ✅ Instalados (`4.1.20` / `9.3.29`; `xlsx` removido) |
 
 ---
 
@@ -208,7 +210,7 @@ model Revision {
 2. **Etapa 3.1**: Atualizar `schema.prisma` + gerar migration ✅ (feito — `174a4c7` + complemento RLS `c9e2d5a`)
 3. **Etapa 3.2**: Backend Document Types CRUD ✅ (feito — `c781d11`)
 4. **Etapa 3.3**: Backend Revision Enhancements ✅ (feito)
-5. **Etapa 3.4**: RLS Runtime Enablement ✅ (concluída — commit pendente)
-6. **Etapa 3.5**: Frontend: Document Types UI (próxima)
-7. **Etapa 3.6**: Frontend: Viewer & MDR 2.0
-8. **Commit + push** de cada etapa + CI verde
+5. **Etapa 3.4**: RLS Runtime Enablement ✅ (concluída — `705eb0a`)
+6. **Etapa 3.5**: Frontend: Document Types UI ✅ (concluída — `feaede7`)
+7. **Etapa 3.6**: Frontend: Viewer & MDR 2.0 ✅ (concluída nesta entrega)
+8. **Commit + push** da Etapa 3.6 e **pausa para OK do usuário** antes do merge da Fase 3 na `main`

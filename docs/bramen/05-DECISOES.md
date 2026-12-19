@@ -258,6 +258,37 @@
   em middlewares, e callbacks síncronos agora funcionam corretamente sob RLS. Nenhuma alteração necessária
   no código consumidor além do uso correto de `runWithTenant`.
 
+## DEC-025 — Viewer PDF/DXF, markup, comparação de revisões e MDR 2.0 no browser (Fase 3.6)
+- **Data:** 2026-12-19
+- **Status:** aceita
+- **Decisão:**
+  1. **PDF viewer:** `pdfjs-dist` com worker empacotado pelo Vite (`?url`), renderização em `<canvas>`
+     (`page.render({ canvas, viewport, transform })`) e destroy via `loadingTask.destroy()`; fallback de
+     extração de texto (`extractPdfText`) quando `Revision.extractedText` do OCR ainda não existe.
+  2. **DXF viewer:** `dxf-parser` para geometria/layers/textos + `three` (WebGLRenderer, OrthographicCamera,
+     LineSegments, Sprites) com enquadramento por bounds, pan/zoom/recentralizar; falhas exibem estado de
+     erro com link para baixar o arquivo original.
+  3. **Markup/redlining:** anotações de retângulo, caneta e texto em coordenadas normalizadas (0..1) por
+     página, persistidas localmente por documento/revisão (`localStorage` com fallback silencioso quando
+     indisponível); ações de desfazer/limpar no viewer.
+  4. **Comparação de revisões:** diff textual (`diff` por palavras, contagem de adicionadas/removidas) +
+     comparação visual apenas para PDFs (lado a lado ou sobreposição com opacidade e navegação de páginas);
+     fallback de extração de texto via PDF.js quando o OCR ainda não indexou.
+  5. **MDR 2.0:** exportação `.xlsx` gerada no browser com `write-excel-file` (colunas selecionáveis +
+     metadados dinâmicos enriquecidos via `GET /documents/:id`, com fallback parcial) e importação com
+     `read-excel-file` (detecção automática de cabeçalhos PT-BR/EN, mapeamento editável, preview validado
+     espelhando as regras do backend e criação em lote de documentos casca via `POST /documents/upload` sem
+     `fileKey`). `xlsx` (vulnerabilidades high sem correção) foi removido do frontend.
+  6. **Busca full-text PT-BR:** `normalizeSearchText`/`splitHighlight` normalizam acentos e caixa para
+     destacar ocorrências em código/título sem alterar o texto original; banner indica o modo de busca.
+- **Racional:** manter processamento no browser elimina dependência de backend para geração/leitura de
+  planilhas e permite validar o lote antes de criar documentos; separar helpers puros (parse DXF, markup,
+  diff, mapeamento MDR, busca) dos componentes WebGL/canvas permite testes unitários reais em jsdom.
+- **Consequência:** novas dependências frontend (`pdfjs-dist`, `three`, `dxf-parser`, `diff`,
+  `write-excel-file`, `read-excel-file`); converters DWG/ODA no worker seguem fora do escopo desta etapa
+  (campo `convertedFrom` já existe no schema). Testes Vitest/RTL cobrem libs, viewer, comparação, MDR e
+  `DocumentList`; `vitest.config.ts` usa `testTimeout`/`hookTimeout` de 15s para suítes RTL pesadas.
+
 ---
 
 ## Decisões abertas (resolver antes da fase indicada)
@@ -266,7 +297,7 @@
 |---|---|---|---|
 | O1 | ~~Provedor de e-mail transacional~~ | 1/4 | ✅ AWS SES (DEC-015; Resend como fallback pela mesma interface) |
 | O2 | ~~Dados legados a migrar~~ | 1 | ✅ Backfill do banco atual (DEC-016) |
-| O3 | Estratégia DWG/DXF | 3 | PDF plotado · DXF viewer · conversão ODA no worker |
+| O3 | Estratégia DWG/DXF | 3/4 | 🔄 DXF viewer nativo entregue (DEC-025); conversão DWG/ODA no worker permanece em aberto |
 | O4 | Provedor de IA e orçamento | 5 | OpenAI · Gemini · Azure · chave do cliente |
 | O5 | Gateway de pagamento | 8 | Stripe · Asaas · Pagar.me |
 | O6 | Alvo de deploy | 8 | ECS Fargate + CloudFront · PaaS |

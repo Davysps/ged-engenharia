@@ -103,6 +103,19 @@ export interface RevisionDetail {
   // PATCH 10.2: Histórico completo de carimbos (Verificação → Aprovação → Cliente)
   approvalWorkflows: ApprovalWorkflowDetail[];
   transmittalItems: TransmittalItemDetail[];
+  // FASE 3.3/3.6: campos ISO 19650, formato/upload avançado, check-in/out e texto extraído
+  informationState?: 'WIP' | 'SHARED' | 'PUBLISHED' | 'ARCHIVED' | null;
+  suitabilityCode?: 'S0' | 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S6' | 'S7' | null;
+  classification?: string | null;
+  format?: DocumentFormat | null;
+  pageCount?: number | null;
+  thumbnailUrl?: string | null;
+  originalFileName?: string | null;
+  checkedOutById?: number | null;
+  checkedOutAt?: string | null;
+  convertedFrom?: string | null;
+  /** Texto extraído pelo worker OCR/PyMuPDF (busca full-text e comparação). */
+  extractedText?: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -178,6 +191,8 @@ export interface DocumentListItemRevision {
   versionLabel: string;
   filePath: string;
   createdAt: string;
+  status?: RevisionStatus;
+  extractedText?: string | null;
 }
 
 export interface DocumentListItem {

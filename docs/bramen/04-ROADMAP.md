@@ -1,6 +1,6 @@
 # Bramen Docs — Roadmap por Fases
 
-> **Documento vivo.** Última atualização: 2026-12-15.
+> **Documento vivo.** Última atualização: 2026-12-19.
 > Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
 > Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
 
@@ -211,6 +211,26 @@ teste de integração `rls_runtime.test.ts` com swap REAL de role NOBYPASSRLS (4
 negativos + RLS fail-closed direto no Prisma); testes unitários de cobertura `auth-middleware-errors.test.ts`
 (31 testes, branches de erro); suíte completa 23 arquivos / 224 testes + 1 skipped, verde; coverage ≥80%
 nos arquivos alterados.
+
+Etapa 3.5 concluída: UI de tipos de documento (`/document-types`) com CRUD, editor de `numberingPattern`
+com preview em tempo real, campos dinâmicos de metadados (`string`/`number`/`boolean`/`enum`/`date`) e
+`metadataSchema` JSON validado; `UploadForm` integrado ao tipo de documento (numeração automática +
+metadados dinâmicos); `ContractRole` do frontend alinhado ao backend (`DOC_CONTROL`); testes Vitest + RTL
+em `tests/documentTypes/*` e `tests/documents/UploadForm.documentTypes.test.tsx`; lint/build verdes.
+
+Etapa 3.6 concluída: viewer nativo de PDF com PDF.js (paginação, zoom, carregamento lazy e worker Vite),
+viewer DXF com `dxf-parser` + three.js (pan/zoom/recentralizar, camadas, textos e fallback de erro/download),
+markup/redlining sobre PDF (retângulo/caneta/texto em coordenadas normalizadas, persistência local por
+revisão, desfazer/limpar), comparação de revisões (diff textual com contagem de palavras + comparação
+visual lado a lado/sobreposição de PDFs com fallback de extração PDF.js para OCR pendente), MDR 2.0 no
+browser (exportação `.xlsx` com colunas configuráveis + metadados dinâmicos e importação com mapeamento
+editável, preview validado e criação em lote de documentos casca; `xlsx` vulnerável substituído por
+`write-excel-file`/`read-excel-file`) e busca full-text PT-BR com destaque tolerante a acentos/caixa;
+testes unitários e RTL de libs, viewer, comparação, MDR e lista; `tsc -b`, lint (0 erros), build e suíte
+frontend (24 arquivos / 137 testes) verdes; cobertura dos arquivos 3.6: 91,06% statements e 94,28% linhas.
+
+**Status da Fase 3:** implementação concluída na branch `feat/fase-3-document-control`
+(etapas 3.1–3.6), aguardando **OK do usuário** para merge na `main`.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

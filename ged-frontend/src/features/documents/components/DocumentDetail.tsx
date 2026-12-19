@@ -897,6 +897,7 @@ export function DocumentDetail() {
   const [isViewerOpen, setIsViewerOpen] = useState(false);
   const [selectedFileUrl, setSelectedFileUrl] = useState<string | null>(null);
   const [selectedFileName, setSelectedFileName] = useState('');
+  const [selectedRevisionId, setSelectedRevisionId] = useState<number | null>(null);
 
 // Épico 10: Modal do Fluxograma Visual
   const [isFlowOpen, setIsFlowOpen] = useState(false);
@@ -948,6 +949,7 @@ export function DocumentDetail() {
   const handlePreview = (revision: RevisionDetail) => {
     setSelectedFileUrl(revision.filePath);
     setSelectedFileName(`${document?.codigoDocumento} - ${revision.versionLabel}`);
+    setSelectedRevisionId(revision.id);
     setIsViewerOpen(true);
   };
 
@@ -997,6 +999,8 @@ export function DocumentDetail() {
   }
 
   const latestRevision = document.revisions[document.revisions.length - 1];
+  const selectedRevision =
+    document.revisions.find((revision) => revision.id === selectedRevisionId) ?? latestRevision;
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-6">
@@ -1143,6 +1147,47 @@ export function DocumentDetail() {
         onClose={() => setIsViewerOpen(false)}
         fileUrl={selectedFileUrl}
         fileName={selectedFileName}
+        document={{
+          id: document.id,
+          contractId: document.contract.id,
+          codigoDocumento: document.codigoDocumento,
+          titulo: document.titulo,
+          disciplina: document.contractDiscipline?.nome,
+          workPackage: document.workPackage?.nome,
+          tipoDocumento: document.documentType
+            ? `${document.documentType.codigo} — ${document.documentType.nome}`
+            : undefined,
+        }}
+        currentRevision={
+          selectedRevision
+            ? {
+                id: selectedRevision.id,
+                versionLabel: selectedRevision.versionLabel,
+                filePath: selectedRevision.filePath,
+                fileHash: selectedRevision.fileHash,
+                status: selectedRevision.status,
+                createdAt: selectedRevision.createdAt,
+                extractedText: selectedRevision.extractedText,
+              }
+            : undefined
+        }
+        allRevisions={document.revisions.map((revision) => ({
+          id: revision.id,
+          versionLabel: revision.versionLabel,
+          filePath: revision.filePath,
+          fileHash: revision.fileHash,
+          status: revision.status,
+          createdAt: revision.createdAt,
+          extractedText: revision.extractedText,
+        }))}
+        onSelectRevision={(revision) => {
+          const matching = document.revisions.find((item) => item.id === revision.id);
+          const filePath = matching?.filePath ?? revision.filePath;
+          const versionLabel = matching?.versionLabel ?? revision.versionLabel;
+          setSelectedRevisionId(revision.id);
+          setSelectedFileUrl(filePath);
+          setSelectedFileName(`${document.codigoDocumento} - ${versionLabel}`);
+        }}
       />
     </div>
   );
