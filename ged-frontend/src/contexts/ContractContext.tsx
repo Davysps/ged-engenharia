@@ -3,7 +3,7 @@ import { api } from '../lib/axios';
 import { getApiErrorMessage } from '../lib/errors';
 
 // Tipagem rigorosa para o RBAC
-export type ContractRole = 'GESTOR' | 'COORDENADOR' | 'ENGENHEIRO' | 'PLANEJADOR' | 'LEITOR';
+export type ContractRole = 'GESTOR' | 'COORDENADOR' | 'ENGENHEIRO' | 'PLANEJADOR' | 'LEITOR' | 'DOC_CONTROL';
 
 export interface Contract {
   id: string;

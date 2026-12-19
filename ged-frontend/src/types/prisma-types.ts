@@ -10,7 +10,7 @@
 
 export type GlobalRole = 'SYSADMIN' | 'USER';
 
-export type ContractRole = 'GESTOR' | 'COORDENADOR' | 'ENGENHEIRO' | 'PLANEJADOR' | 'LEITOR';
+export type ContractRole = 'GESTOR' | 'COORDENADOR' | 'ENGENHEIRO' | 'PLANEJADOR' | 'LEITOR' | 'DOC_CONTROL';
 
 export type RevisionStatus =
   | 'EM_ELABORACAO'

@@ -6,6 +6,15 @@
  */
 
 import type { RevisionStatus, ApprovalStatus, ApprovalStage, TransmittalStatus, ContractRole } from '../../../types/prisma-types';
+import type { DocumentFormat, DocumentType } from '../../documentTypes/types/documentType.types';
+
+/** Referência resumida do tipo de documento exposta em listagens. */
+export interface DocumentTypeRef {
+  id: number;
+  codigo: string;
+  nome: string;
+  format: DocumentFormat;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tipos Auxiliares
@@ -106,6 +115,7 @@ export interface DocumentDetail {
   titulo: string;
   contractDiscipline: ContractDisciplineRef | null;
   workPackage: WorkPackageRef | null;
+  documentType?: DocumentType | null;
   metadata: Record<string, unknown> | null;
   createdAt: string;
   contract: ContractInfo;
@@ -130,10 +140,14 @@ export type UploadPhase = 'presign' | 'upload' | 'register';
 
 export interface CreateDocumentInput {
   contractId: number;
-  codigoDocumento: string;
+  /** Opcional quando `documentTypeId` é informado (numeração automática). */
+  codigoDocumento?: string;
   titulo: string;
   workPackageId?: number | null;
   contractDisciplineId?: number | null;
+  documentTypeId?: number | null;
+  metadata?: Record<string, unknown>;
+  format?: DocumentFormat;
 }
 
 export interface CreateDocumentResponse {
@@ -172,6 +186,7 @@ export interface DocumentListItem {
   titulo: string;
   contractDiscipline: ContractDisciplineRef | null;
   workPackage: WorkPackageRef | null;
+  documentType?: DocumentTypeRef | null;
   revisions: DocumentListItemRevision[];
 }
 

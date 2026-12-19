@@ -1,10 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useContract } from '../../../contexts/ContractContext';
 import { usePlanning } from '../../planning/hooks/usePlanning';
 import { useDisciplines } from '../../management/hooks/useDisciplines';
+import { useDocumentTypes } from '../../documentTypes/hooks/useDocumentTypes';
+import { DynamicMetadataFields } from '../../documentTypes/components/DynamicMetadataFields';
+import { convertMetadataValues, validateMetadataForm } from '../../documentTypes/lib/metadata';
+import type { MetadataFormValues } from '../../documentTypes/lib/metadata';
+import {
+  DOCUMENT_FORMATS,
+  DOCUMENT_FORMAT_LABELS,
+} from '../../documentTypes/types/documentType.types';
 import { documentService } from '../services/document.service';
 import type { UploadPhase } from '../types/document.types';
 import { UploadCloud, FileType, CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
@@ -29,25 +37,37 @@ const PHASE_LABELS: Record<UploadPhase, string> = {
 // DOCUMENTO "CASCA" (Shell): o arquivo é OPCIONAL. O Planejador pode cadastrar
 // o esqueleto do documento no MDR antes do PDF existir — o físico será anexado
 // depois, numa subida de revisão (R0).
-const uploadSchema = z.object({
-  codigoDocumento: z
-    .string()
-    .trim()
-    .min(1, 'O código do documento é obrigatório.')
-    .max(255, 'O código do documento deve ter no máximo 255 caracteres.'),
-  titulo: z
-    .string()
-    .trim()
-    .min(1, 'O título do documento é obrigatório.')
-    .max(500, 'O título do documento deve ter no máximo 500 caracteres.'),
-  // Vínculos opcionais (string vazia = sem vínculo), convertidos no submit.
-  workPackageId: z.string(),
-  contractDisciplineId: z.string(),
-  file: z
-    .instanceof(File, { message: 'Selecione um arquivo técnico para upload.' })
-    .nullable()
-    .optional(),
-});
+const uploadSchema = z
+  .object({
+    documentTypeId: z.string(),
+    codigoDocumento: z
+      .string()
+      .trim()
+      .max(255, 'O código do documento deve ter no máximo 255 caracteres.'),
+    titulo: z
+      .string()
+      .trim()
+      .min(1, 'O título do documento é obrigatório.')
+      .max(500, 'O título do documento deve ter no máximo 500 caracteres.'),
+    // Vínculos opcionais (string vazia = sem vínculo), convertidos no submit.
+    workPackageId: z.string(),
+    contractDisciplineId: z.string(),
+    format: z.union([z.enum(DOCUMENT_FORMATS), z.literal('')]),
+    file: z
+      .instanceof(File, { message: 'Selecione um arquivo técnico para upload.' })
+      .nullable()
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.codigoDocumento && !data.documentTypeId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['codigoDocumento'],
+        message:
+          'Informe o código do documento ou selecione um tipo para gerar a numeração automaticamente.',
+      });
+    }
+  });
 
 type UploadFormValues = z.infer<typeof uploadSchema>;
 
@@ -59,17 +79,26 @@ export function UploadForm({ isOpen, onClose, onSuccess }: UploadFormProps) {
   // ÉPICO 7.5: Hooks de Planejamento e Disciplinas do Contrato (multi-tenant)
   const { workPackages, fetchWorkPackages } = usePlanning(contractId);
   const { disciplines, fetchDisciplines } = useDisciplines(contractId);
+  // FASE 3.5: Tipos de Documento do contrato (numeração, formato, metadados)
+  const { documentTypes, fetchDocumentTypes } = useDocumentTypes(contractId);
+  const activeDocumentTypes = useMemo(
+    () => documentTypes.filter((documentType) => documentType.isActive),
+    [documentTypes]
+  );
 
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [phase, setPhase] = useState<UploadPhase>('presign');
   const [message, setMessage] = useState('');
+  const [metadataValues, setMetadataValues] = useState<MetadataFormValues>({});
+  const [metadataErrors, setMetadataErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (contractId) {
       fetchWorkPackages();
       fetchDisciplines();
+      void fetchDocumentTypes();
     }
-  }, [contractId, fetchWorkPackages, fetchDisciplines]);
+  }, [contractId, fetchWorkPackages, fetchDisciplines, fetchDocumentTypes]);
 
   const {
     register,
@@ -81,10 +110,12 @@ export function UploadForm({ isOpen, onClose, onSuccess }: UploadFormProps) {
   } = useForm<UploadFormValues>({
     resolver: zodResolver(uploadSchema),
     defaultValues: {
+      documentTypeId: '',
       codigoDocumento: '',
       titulo: '',
       workPackageId: '',
       contractDisciplineId: '',
+      format: '',
       file: null,
     },
     mode: 'onTouched',
@@ -92,21 +123,62 @@ export function UploadForm({ isOpen, onClose, onSuccess }: UploadFormProps) {
 
   // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch() API limitation
   const file = watch('file');
+  const documentTypeId = watch('documentTypeId');
   // FIX (NaN MB): `react-hook-form` entrega o valor do input `type="file"` como
   // FileList. Verificamos se o valor é um `File` real antes de ler `.name/.size`.
   const selectedFile = file instanceof File ? file : null;
+
+  const selectedType = useMemo(
+    () => documentTypes.find((documentType) => documentType.id === Number(documentTypeId)) ?? null,
+    [documentTypes, documentTypeId]
+  );
+
+  // Herda o formato padrão do tipo selecionado ao trocar de tipo.
+  useEffect(() => {
+    setValue('format', selectedType ? selectedType.format : '');
+    setMetadataValues({});
+    setMetadataErrors({});
+  }, [selectedType, setValue]);
+
+  const handleMetadataChange = (key: string, value: string | boolean) => {
+    setMetadataValues((prev) => ({ ...prev, [key]: value }));
+    setMetadataErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
 
   if (!isOpen || !contract) return null;
 
   const closeAndReset = () => {
     setStatus('idle');
     setMessage('');
+    setMetadataValues({});
+    setMetadataErrors({});
     reset();
     onClose();
   };
 
   const onSubmit = async (data: UploadFormValues) => {
     const selectedFile = data.file instanceof File ? data.file : null;
+    const formDocumentType =
+      activeDocumentTypes.find((documentType) => documentType.id === Number(data.documentTypeId)) ??
+      null;
+
+    // Validação dinâmica dos metadados contra os campos do tipo selecionado.
+    let metadata: Record<string, unknown> | undefined;
+    if (formDocumentType) {
+      const errors = validateMetadataForm(formDocumentType.fields, metadataValues);
+      if (Object.keys(errors).length > 0) {
+        setMetadataErrors(errors);
+        setMessage('Corrija os metadados destacados antes de enviar.');
+        setStatus('error');
+        return;
+      }
+      metadata = convertMetadataValues(formDocumentType.fields, metadataValues);
+    }
 
     setStatus('loading');
     // Sem arquivo físico = documento "casca" (só metadados): não há etapas
@@ -120,10 +192,13 @@ export function UploadForm({ isOpen, onClose, onSuccess }: UploadFormProps) {
         selectedFile,
         {
           contractId: Number(contract.id),
-          codigoDocumento: data.codigoDocumento,
+          codigoDocumento: data.codigoDocumento.trim() || undefined,
           titulo: data.titulo,
           workPackageId: data.workPackageId ? Number(data.workPackageId) : null,
           contractDisciplineId: data.contractDisciplineId ? Number(data.contractDisciplineId) : null,
+          documentTypeId: formDocumentType ? formDocumentType.id : null,
+          format: data.format || formDocumentType?.format || undefined,
+          ...(metadata !== undefined ? { metadata } : {}),
         },
         setPhase
       );
@@ -168,10 +243,78 @@ export function UploadForm({ isOpen, onClose, onSuccess }: UploadFormProps) {
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
+          {/* FASE 3.5: Tipo de Documento + herança de formato (ISO 19650) */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="upload-document-type" className="block text-sm font-medium text-gray-700 mb-1">
+                Tipo de Documento
+              </label>
+              <select
+                id="upload-document-type"
+                {...register('documentTypeId')}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none bg-white"
+              >
+                <option value="">Sem tipo de documento</option>
+                {activeDocumentTypes.map((documentType) => (
+                  <option key={documentType.id} value={documentType.id.toString()}>
+                    {documentType.codigo} — {documentType.nome}
+                  </option>
+                ))}
+              </select>
+              {selectedType && (
+                <p className="text-xs text-slate-500 mt-1">
+                  Formato herdado do tipo:{' '}
+                  <span className="font-semibold text-slate-700">{selectedType.format}</span>{' '}
+                  ({DOCUMENT_FORMAT_LABELS[selectedType.format]})
+                </p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="upload-format" className="block text-sm font-medium text-gray-700 mb-1">
+                Formato da Revisão R0
+              </label>
+              <select
+                id="upload-format"
+                {...register('format')}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none bg-white"
+              >
+                <option value="">Padrão do tipo / A4</option>
+                {DOCUMENT_FORMATS.map((formatValue) => (
+                  <option key={formatValue} value={formatValue}>
+                    {DOCUMENT_FORMAT_LABELS[formatValue]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {selectedType && (
+            <div className="border border-slate-200 rounded-lg p-4 bg-slate-50/60 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-800">
+                  Metadados do Tipo: {selectedType.nome}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {selectedType.fields.length > 0
+                    ? 'Preencha os campos definidos no tipo de documento.'
+                    : 'Este tipo não define campos de metadados adicionais.'}
+                </p>
+              </div>
+              <DynamicMetadataFields
+                fields={selectedType.fields}
+                values={metadataValues}
+                errors={metadataErrors}
+                onChange={handleMetadataChange}
+                idPrefix="upload-metadata"
+              />
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Cód. Documento</label>
+              <label htmlFor="upload-codigo" className="block text-sm font-medium text-gray-700 mb-1">Cód. Documento</label>
               <input
+                id="upload-codigo"
                 type="text"
                 {...register('codigoDocumento')}
                 className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-600 outline-none ${
@@ -182,10 +325,14 @@ export function UploadForm({ isOpen, onClose, onSuccess }: UploadFormProps) {
               {errors.codigoDocumento && (
                 <span className="text-xs text-red-500 mt-1 block">{errors.codigoDocumento.message}</span>
               )}
+              <span className="text-[11px] text-gray-400 mt-1 block">
+                Em branco com tipo selecionado = numeração automática.
+              </span>
             </div>
             <div className="col-span-2">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Título do Arquivo</label>
+              <label htmlFor="upload-titulo" className="block text-sm font-medium text-gray-700 mb-1">Título do Arquivo</label>
               <input
+                id="upload-titulo"
                 type="text"
                 {...register('titulo')}
                 className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-600 outline-none ${

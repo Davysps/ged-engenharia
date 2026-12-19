@@ -805,6 +805,18 @@ function MetadataCard({ document }: MetadataCardProps) {
         <p className="text-lg text-gray-800">{document.titulo}</p>
       </div>
 
+      {/* Tipo de Documento (Fase 3.5) */}
+      <div>
+        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">
+          Tipo de Documento
+        </span>
+        <span className="inline-block px-3 py-1 bg-slate-100 text-slate-700 text-sm rounded-md font-medium">
+          {document.documentType
+            ? `${document.documentType.codigo} — ${document.documentType.nome}`
+            : 'Não definido'}
+        </span>
+      </div>
+
       {/* Disciplina */}
       <div>
         <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">

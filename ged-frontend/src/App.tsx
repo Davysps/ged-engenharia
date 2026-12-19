@@ -18,6 +18,7 @@ import { PlanningHome } from './features/planning/pages/PlanningHome';
 import { ClientsHome } from './features/clients/pages/ClientsHome';
 import { ClientDetail } from './features/clients/pages/ClientDetail';
 import { PortalHome } from './features/portal/pages/PortalHome';
+import { DocumentTypesPage } from './features/documentTypes/pages/DocumentTypesPage';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
 function PrivateRoute({ children }: { children: ReactNode }) {
@@ -108,6 +109,9 @@ function AppRoutes() {
         
                 {/* Rota renderizando a nossa nova tabela de documentos */}
         <Route path="documents" element={<DocumentList />} />
+
+        {/* FASE 3.5: Gestão de Tipos de Documento (número, formato, metadados) */}
+        <Route path="document-types" element={<DocumentTypesPage />} />
 
         {/* ÉPICO 8: Detalhamento aninhado dentro do contrato (atalho de nomes clicáveis) */}
         <Route path="documents/:documentId" element={<DocumentDetail />} />
