@@ -213,4 +213,4 @@ model Revision {
 5. **Etapa 3.4**: RLS Runtime Enablement ✅ (concluída — `705eb0a`)
 6. **Etapa 3.5**: Frontend: Document Types UI ✅ (concluída — `feaede7`)
 7. **Etapa 3.6**: Frontend: Viewer & MDR 2.0 ✅ (concluída nesta entrega)
-8. **Commit + push** da Etapa 3.6 e **pausa para OK do usuário** antes do merge da Fase 3 na `main`
+8. **Commit + push** da Etapa 3.6 (`05b5932`) e **merge da Fase 3 na `main`** (`c09248d`, 2026-12-20) ✅
