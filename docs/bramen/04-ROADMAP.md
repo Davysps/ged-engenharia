@@ -25,7 +25,7 @@
 | 1 | Núcleo multi-tenant da consultoria | **Concluída** | `feat/fase-1-nucleo-multi-tenant` (mergeada) |
 | 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
-| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | Não iniciada | — |
+| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Em andamento** (4.1 concluída) | `feat/fase-4-workflow-grd` |
 | 5 | Inteligência Bramen (IA) | Não iniciada | — |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
 | 7 | Analytics e Planejamento | Não iniciada | — |
@@ -230,8 +230,17 @@ testes unitários e RTL de libs, viewer, comparação, MDR e lista; `tsc -b`, li
 frontend (24 arquivos / 137 testes) verdes; cobertura dos arquivos 3.6: 91,06% statements e 94,28% linhas.
 
 **Status da Fase 3:** implementação concluída na branch `feat/fase-3-document-control`
-(etapas 3.1–3.6) e **mergeada na `main` em 2026-12-20** (`c09248d`). A próxima fase é a
-Fase 4 — Workflow configurável, GRD 2.0, assinatura e notificações.
+(etapas 3.1–3.6) e **mergeada na `main` em 2026-12-20** (`c09248d`).
+
+**Fase 4 — em andamento na branch `feat/fase-4-workflow-grd`.**
+Etapa 4.1 concluída: templates de workflow configuráveis por contrato/tipo (`WorkflowTemplate` +
+`WorkflowTemplateStage`, migration `20261220120000_fase4_workflow_templates` com RLS); API
+`/workflow-templates?contractId=X` (CRUD com RBAC e isolamento de tenant); estágios validados na ordem
+canônica com papel exigido, SLA (horas), modo paralelo e estágio opcional; upload/correção interna
+herdam `templateStageId`/`requiredRole`/`dueAt`; máquina de estados pula opcionais, respeita o papel do
+template e a GRD só cria carimbo `CLIENTE` quando o estágio é obrigatório; gatekeeper `CLIENTE` valida
+`ClientMembership`; suíte backend 25 arquivos / 240 testes verdes; cobertura 4.1: 90,6% statements e
+93,64% linhas.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

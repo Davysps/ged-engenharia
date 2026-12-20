@@ -303,6 +303,9 @@ model Contract {
   disciplines ContractDiscipline[]
   documentTypes DocumentType[]
 
+  // FASE 4.1: Templates de workflow configuráveis por contrato/tipo
+  workflowTemplates WorkflowTemplate[]
+
   // Relação Épico 4
   transmittals Transmittal[]
 
@@ -351,6 +354,7 @@ model DocumentType {
 
   fields            DocumentTypeField[]
   documents         Document[]
+  workflowTemplates WorkflowTemplate[]
 
   @@unique([contractId, codigo])
   @@index([contractId])
@@ -370,6 +374,57 @@ model DocumentTypeField {
   updatedAt       DateTime @updatedAt
 
   @@index([documentTypeId])
+}
+
+/// FASE 4.1 — Template de workflow configurável por contrato e,
+/// opcionalmente, por tipo de documento. Mantém o padrão de 3 estágios
+/// (VERIFICACAO → APROVACAO → CLIENTE) e permite configurar papel exigido,
+/// SLA por estágio, modo paralelo e estágios opcionais.
+model WorkflowTemplate {
+  id             Int          @id @default(autoincrement())
+  contract       Contract     @relation(fields: [contractId], references: [id])
+  contractId     Int
+  documentType   DocumentType? @relation(fields: [documentTypeId], references: [id], onDelete: SetNull)
+  documentTypeId Int?
+  nome           String
+  descricao      String?
+  isDefault      Boolean      @default(false)
+  isActive       Boolean      @default(true)
+  createdBy      User         @relation("UserCreatedWorkflowTemplates", fields: [createdById], references: [id])
+  createdById    Int
+  stages         WorkflowTemplateStage[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([contractId, nome])
+  @@index([contractId])
+  @@index([documentTypeId])
+}
+
+enum WorkflowStageMode {
+  SEQUENCIAL
+  PARALELO
+}
+
+/// Estágio de um template. A ordem canônica é sempre
+/// VERIFICACAO (1) → APROVACAO (2) → CLIENTE (3); estágios intermediários
+/// podem ser marcados como opcionais.
+model WorkflowTemplateStage {
+  id           Int              @id @default(autoincrement())
+  template     WorkflowTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  templateId   Int
+  stage        ApprovalStage
+  ordem        Int
+  mode         WorkflowStageMode @default(SEQUENCIAL)
+  isOptional   Boolean          @default(false)
+  slaHours     Int?
+  requiredRole ContractRole?
+  approvalWorkflows ApprovalWorkflow[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@unique([templateId, stage])
+  @@index([templateId])
 }
 
 model User {
@@ -408,6 +463,9 @@ model User {
 
   // FASE 3 — Check-in/Check-out de revisões
   checkedOutRevisions Revision[] @relation("CheckedOutRevisions")
+
+  // FASE 4.1: Templates de workflow criados pelo usuário
+  createdWorkflowTemplates WorkflowTemplate[] @relation("UserCreatedWorkflowTemplates")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -560,9 +618,18 @@ model ApprovalWorkflow {
   requestedAt DateTime       @default(now())
   reviewedAt  DateTime?
 
+  // FASE 4.1: SLA/papel herdados do template de workflow (quando houver).
+  // `dueAt` é calculado a partir do SLA do estágio; `requiredRole` restringe
+  // quem pode decidir o carimbo; `templateStageId` preserva a origem.
+  dueAt            DateTime?
+  requiredRole     ContractRole?
+  templateStage    WorkflowTemplateStage? @relation(fields: [templateStageId], references: [id], onDelete: SetNull)
+  templateStageId  Int?
+
   @@index([status])
   @@index([requesterId])
   @@index([revisionId])
+  @@index([templateStageId])
 }
 
 model Transmittal {

@@ -5,6 +5,7 @@ import { runWithTenant } from '../../lib/tenantContext';
 import { resolveTransmittalScope } from '../../lib/db/adminBootstrap';
 import { createTransmittalSchema } from './transmittal.schemas';
 import { AuditService } from '../audit/audit.service';
+import { WorkflowTemplateService } from '../workflowTemplates/workflowTemplate.service';
 
 export class TransmittalController {
   
@@ -45,7 +46,7 @@ export class TransmittalController {
           id: true,
           status: true,
           versionLabel: true,
-          document: { select: { codigoDocumento: true } }
+          document: { select: { codigoDocumento: true, documentTypeId: true } }
         }
       });
 
@@ -77,6 +78,12 @@ export class TransmittalController {
         const transmittalCount = await tx.transmittal.count({ where: { contractId } });
         const codigo = `TR-${String(transmittalCount + 1).padStart(4, '0')}`;
 
+        // FASE 4.1: template pode tornar a Análise do Cliente opcional.
+        const docTypeByRevision = new Map(
+          batchRevisions.map((rev) => [rev.id, rev.document.documentTypeId])
+        );
+        const clientStageAllowedByDocType = new Map<number | null, boolean>();
+
         return await tx.transmittal.create({
           data: {
             contractId,
@@ -99,6 +106,17 @@ export class TransmittalController {
           // Cada revisão do lote recebe um novo registro ApprovalWorkflow (estágio
           // CLIENTE) — sem sobrescrever o histórico já existente.
           for (const revisionId of validRevisionIds) {
+            const documentTypeId = docTypeByRevision.get(revisionId) ?? null;
+            let clientStageAllowed = clientStageAllowedByDocType.get(documentTypeId);
+            if (clientStageAllowed === undefined) {
+              clientStageAllowed = await WorkflowTemplateService.shouldRunClientStageForDocument(
+                contractId,
+                documentTypeId
+              );
+              clientStageAllowedByDocType.set(documentTypeId, clientStageAllowed);
+            }
+            if (!clientStageAllowed) continue;
+
             const hasPendingClientAnalysis = await tx.approvalWorkflow.findFirst({
               where: {
                 revisionId,

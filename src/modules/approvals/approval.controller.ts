@@ -3,10 +3,11 @@ import { prisma } from '../../prisma';
 import { runWithTenant } from '../../lib/tenantContext';
 import { resolveApprovalScope } from '../../lib/db/adminBootstrap';
 import { AuthRequest } from '../../middlewares/auth.middleware';
-import { ApprovalStatus, ApprovalStage, RevisionStatus } from '@prisma/client';
+import { ApprovalStatus, ApprovalStage, RevisionStatus, type ContractRole } from '@prisma/client';
 import { approvalActionSchema } from './approval.schemas';
 import { uploadFileToS3 } from '../../services/s3.service';
 import { AuditService } from '../audit/audit.service';
+import { WorkflowTemplateService } from '../workflowTemplates/workflowTemplate.service';
 
 const STAGE_LABEL: Record<ApprovalStage, string> = {
   VERIFICACAO: 'Verificação (Time Interno)',
@@ -167,6 +168,14 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
         const workflow = await prisma.approvalWorkflow.findUnique({
           where: { id: approvalId },
           include: {
+            // FASE 4.1: template do carimbo (quando criado a partir de template)
+            templateStage: {
+              include: {
+                template: {
+                  include: { stages: { orderBy: { ordem: 'asc' } } },
+                },
+              },
+            },
             revision: {
               include: {
                 document: true,
@@ -214,13 +223,24 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
             });
             return;
           }
-          if (!membership) {
-            res.status(403).json({ error: 'Acesso negado: você não é membro deste contrato.' });
+          // Portal do cliente: vínculo via ClientMembership no cliente dono do
+          // contrato (usuários externos não possuem ContractMembership).
+          const clientMembership = await prisma.clientMembership.findFirst({
+            where: {
+              userId,
+              client: { contracts: { some: { id: contractId } } },
+            },
+            select: { id: true },
+          });
+          if (!clientMembership) {
+            res.status(403).json({ error: 'Acesso negado: você não é membro deste cliente.' });
             return;
           }
         } else {
-          const internalRoles =
-            stage === ApprovalStage.APROVACAO
+          // FASE 4.1: papel exigido pelo template prevalece sobre o padrão.
+          const internalRoles = workflow.requiredRole
+            ? [workflow.requiredRole]
+            : stage === ApprovalStage.APROVACAO
               ? ['GESTOR', 'COORDENADOR']
               : ['GESTOR', 'COORDENADOR', 'ENGENHEIRO'];
           if (!membership || !internalRoles.includes(membership.role) || isClient) {
@@ -235,13 +255,33 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
         // Define o novo status da revisão e se um próximo carimbo deve ser criado
         // (nunca sobrescreve o carimbo atual: cada transição cria um registro novo).
         let nextRevisionStatus: RevisionStatus = workflow.revision.status;
-        let nextStage: ApprovalStage | null = null;
+        let nextStamp: {
+          stage: ApprovalStage;
+          templateStageId: number | null;
+          requiredRole: ContractRole | null;
+          dueAt: Date | null;
+        } | null = null;
 
         if (stage === ApprovalStage.VERIFICACAO) {
           if (status === ApprovalStatus.APROVADO) {
-            // Verificação limpa → avança para o Carimbo 2 (Coordenação)
-            nextRevisionStatus = RevisionStatus.EM_REVISAO;
-            nextStage = ApprovalStage.APROVACAO;
+            // Verificação limpa → avança para o próximo estágio interno
+            if (workflow.templateStage) {
+              // FASE 4.1: template decide se há Coordenação (APROVACAO) e SLA/papel.
+              nextStamp = WorkflowTemplateService.buildNextInternalStamp(
+                workflow.templateStage.template.stages,
+                stage
+              );
+              nextRevisionStatus = nextStamp ? RevisionStatus.EM_REVISAO : RevisionStatus.APROVADO;
+            } else {
+              // Verificação limpa → avança para o Carimbo 2 (Coordenação)
+              nextRevisionStatus = RevisionStatus.EM_REVISAO;
+              nextStamp = {
+                stage: ApprovalStage.APROVACAO,
+                templateStageId: null,
+                requiredRole: null,
+                dueAt: null,
+              };
+            }
           } else {
             // Retorno ao autor → Revisão Verificação
             nextRevisionStatus = RevisionStatus.REJEITADO;
@@ -283,13 +323,13 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
           });
 
           // Gera o próximo carimbo PENDENTE (novo registro — histórico preservado)
-          if (nextStage) {
+          if (nextStamp) {
             await tx.approvalWorkflow.create({
               data: {
                 revisionId: workflow.revisionId,
                 requesterId: workflow.requesterId,
-                stage: nextStage,
                 status: ApprovalStatus.PENDENTE,
+                ...nextStamp,
               }
             });
           }

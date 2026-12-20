@@ -289,6 +289,29 @@
   (campo `convertedFrom` já existe no schema). Testes Vitest/RTL cobrem libs, viewer, comparação, MDR e
   `DocumentList`; `vitest.config.ts` usa `testTimeout`/`hookTimeout` de 15s para suítes RTL pesadas.
 
+## DEC-026 — Templates de workflow configuráveis por contrato/tipo (Fase 4.1)
+- **Data:** 2026-12-20
+- **Status:** aceita
+- **Decisão:**
+  1. **Models:** `WorkflowTemplate` (contractId, documentTypeId opcional, isDefault, isActive) e
+     `WorkflowTemplateStage` (stage, ordem, mode `SEQUENCIAL|PARALELO`, isOptional, slaHours,
+     requiredRole). `ApprovalWorkflow` recebe `dueAt`, `requiredRole` e `templateStageId` (SetNull).
+  2. **Validação:** estágios únicos na ordem canônica `VERIFICACAO → APROVACAO → CLIENTE`, exigindo
+     `VERIFICACAO`; `slaHours` inteiro 1..8760; `requiredRole` fora de `CLIENTE` e restrito ao catálogo
+     por estágio (`VERIFICACAO`: GESTOR/COORDENADOR/ENGENHEIRO/DOC_CONTROL; `APROVACAO`: GESTOR/COORDENADOR).
+  3. **Resolução:** default ativo específico do tipo → default ativo do contrato → padrão embutido de 3
+     estágios. Apenas `isDefault=true` é aplicado automaticamente; um default por escopo (contrato+tipo).
+  4. **Semântica de opcional:** `isOptional=true` é pulado na transição; `CLIENTE` opcional dispensa o
+     carimbo pós-GRD. `CLIENTE` nunca é criado por transição interna — continua disparado pela emissão da GRD.
+  5. **Gatekeeper:** `requiredRole` do carimbo restringe a decisão interna; carimbos legados (sem
+     `templateStageId`) mantêm o comportamento anterior. No estágio `CLIENTE` o vínculo é validado por
+     `ClientMembership` no cliente dono do contrato (portal real), não por `ContractMembership`.
+- **Racional:** permite SLA/papel/etapas opcionais sem quebrar o padrão de 3 estágios nem os fluxos já
+  existentes; a decisão de próximos estágios fica em helpers puros testáveis (`workflowTemplate.lib.ts`).
+- **Consequência:** migration `20261220120000_fase4_workflow_templates` com RLS em template/stage;
+  `WorkflowTemplate` adicionado ao tenant isolation da extensão Prisma; `purgeOrganizationsBySlugPrefix`
+  remove GRDs/templates antes do contrato.
+
 ---
 
 ## Decisões abertas (resolver antes da fase indicada)

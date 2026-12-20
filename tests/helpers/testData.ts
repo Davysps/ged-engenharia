@@ -35,6 +35,10 @@ export async function purgeOrganizationsBySlugPrefix(prefix: string): Promise<vo
       // AuditLog tem FK RESTRICT e é append-only na aplicação; aqui é teardown de teste.
       await prisma.$executeRaw`DELETE FROM "AuditLog" WHERE "contractId" IN (${Prisma.join(contractIds)})`;
       await prisma.contractMembership.deleteMany({ where: { contractId: { in: contractIds } } });
+      // Transmittals/GRDs têm FK RESTRICT com Contract e itens com Revision.
+      await prisma.transmittal.deleteMany({ where: { contractId: { in: contractIds } } });
+      // WorkflowTemplate has RESTRICT FK to Contract/User (stages cascade on delete)
+      await prisma.workflowTemplate.deleteMany({ where: { contractId: { in: contractIds } } });
       // Documents have FK (RESTRICT) to DocumentType/Contract — must delete first
       await prisma.document.deleteMany({ where: { contractId: { in: contractIds } } });
       // DocumentType has RESTRICT FK to Contract (fields cascade on delete)
@@ -64,6 +68,7 @@ export async function purgeUsersByEmailPrefix(prefix: string): Promise<void> {
 
   await prisma.contractMembership.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.clientMembership.deleteMany({ where: { userId: { in: userIds } } });
+  await prisma.workflowTemplate.deleteMany({ where: { createdById: { in: userIds } } });
   await prisma.organizationMembership.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
 }
