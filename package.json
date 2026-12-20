@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "migrate:legacy-passwords": "ts-node --transpile-only scripts/migrate-legacy-passwords.ts",
+    "rls:setup-role": "ts-node --transpile-only scripts/setup-rls-role.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "backfill:fase1": "ts-node-dev --transpile-only prisma/backfill/fase1-tenant-backfill.ts"

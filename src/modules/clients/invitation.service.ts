@@ -2,6 +2,12 @@ import { prisma } from '../../prisma';
 import { getMailProvider, generateInvitationToken, type MailMessage } from '../../lib/mail/mailProvider';
 import type { ClientRole, Prisma, InvitationStatus } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { runWithTenant } from '../../lib/tenantContext';
+import {
+  findUserMembershipInfoByEmail,
+  resolveClientInvitationOrganizationId,
+  userHasOrganizationMembership,
+} from '../../lib/db/adminBootstrap';
 
 export class ClientInvitationNotFoundError extends Error {
   constructor() {
@@ -96,69 +102,69 @@ export class ClientInvitationService {
     invitedByUserId: number,
     input: CreateInvitationInput
   ): Promise<CreatedInvitationResult> {
-    // Valida cliente na organização
-    const client = await prisma.client.findFirst({
-      where: { id: clientId, organizationId },
-      select: { id: true, nome: true, organizationId: true, organization: { select: { id: true, nome: true, slug: true } } },
-    });
-    if (!client) throw new InvitedClientNotFoundError();
+    return runWithTenant({ organizationId }, async () => {
+      // Valida cliente na organização
+      const client = await prisma.client.findFirst({
+        where: { id: clientId, organizationId },
+        select: { id: true, nome: true, organizationId: true, organization: { select: { id: true, nome: true, slug: true } } },
+      });
+      if (!client) throw new InvitedClientNotFoundError();
 
-    const normalizedEmail = input.email.trim().toLowerCase();
+      const normalizedEmail = input.email.trim().toLowerCase();
 
-    // Verifica se o e-mail já é membro
-    const existingMember = await prisma.clientMembership.findFirst({
-      where: { clientId, user: { email: normalizedEmail } },
-      select: { userId: true },
-    });
-    if (existingMember) throw new ClientMemberAlreadyExistsError();
+      // Verifica se o e-mail já é membro
+      const existingMember = await prisma.clientMembership.findFirst({
+        where: { clientId, user: { email: normalizedEmail } },
+        select: { userId: true },
+      });
+      if (existingMember) throw new ClientMemberAlreadyExistsError();
 
-    // Usuário interno da consultoria não pode ser convidado para o portal.
-    const internalUser = await prisma.user.findFirst({
-      where: { email: normalizedEmail, organizationMemberships: { some: {} } },
-      select: { id: true },
-    });
-    if (internalUser) throw new InternalUserCannotBeClientError();
+      // Usuário interno da consultoria não pode ser convidado para o portal.
+      // Checagem global (qualquer organização) via bootstrap privilegiado.
+      const internalUser = await findUserMembershipInfoByEmail(normalizedEmail);
+      if (internalUser?.hasOrganizationMembership) throw new InternalUserCannotBeClientError();
 
-    // Revoga convites pendentes anteriores para o mesmo e-mail/cliente
-    await prisma.clientInvitation.updateMany({
-      where: { clientId, email: normalizedEmail, status: 'PENDING' },
-      data: { status: 'REVOKED' },
-    });
+      // Revoga convites pendentes anteriores para o mesmo e-mail/cliente
+      await prisma.clientInvitation.updateMany({
+        where: { clientId, email: normalizedEmail, status: 'PENDING' },
+        data: { status: 'REVOKED' },
+      });
 
-    // Gera token + hash
-    const { token, tokenHash } = generateInvitationToken();
-    const expiresAt = new Date(Date.now() + this.INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
+      // Gera token + hash
+      const { token, tokenHash } = generateInvitationToken();
+      const expiresAt = new Date(Date.now() + this.INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
 
-    const invitation = await prisma.clientInvitation.create({
-      data: {
-        clientId,
-        email: normalizedEmail,
-        role: input.role ?? 'CLIENT_VIEWER',
-        tokenHash,
-        expiresAt,
-        invitedByUserId,
-      },
-      select: { id: true, email: true, role: true, status: true, expiresAt: true },
-    });
+      const invitation = await prisma.clientInvitation.create({
+        data: {
+          clientId,
+          email: normalizedEmail,
+          role: input.role ?? 'CLIENT_VIEWER',
+          tokenHash,
+          expiresAt,
+          invitedByUserId,
+        },
+        select: { id: true, email: true, role: true, status: true, expiresAt: true },
+      });
 
-    const inviteUrl = `${this.getAppUrl()}/convite/${token}`;
+      const inviteUrl = `${this.getAppUrl()}/convite/${token}`;
 
-    // Tenta enviar e-mail (não bloqueia se falhar)
-    let emailSent = false;
-    try {
-      const mail = getMailProvider();
-      // NoopMailProvider apenas loga; se for outro provedor, envia de verdade.
-      if (mail.name !== 'noop') {
-        const message = this.buildInvitationMail(client.nome, client.organization.nome, normalizedEmail, inviteUrl);
-        await mail.send(message);
-        emailSent = true;
+      // Tenta enviar e-mail (não bloqueia se falhar)
+      let emailSent = false;
+      try {
+        const mail = getMailProvider();
+        // NoopMailProvider apenas loga; se for outro provedor, envia de verdade.
+        if (mail.name !== 'noop') {
+          const message = this.buildInvitationMail(client.nome, client.organization.nome, normalizedEmail, inviteUrl);
+          await mail.send(message);
+          emailSent = true;
+        }
+      } catch (err) {
+        console.error('[ClientInvitation] Falha ao enviar e-mail de convite:', err);
+        // Não falha a criação do convite; o admin recebe o link na resposta.
       }
-    } catch (err) {
-      console.error('[ClientInvitation] Falha ao enviar e-mail de convite:', err);
-      // Não falha a criação do convite; o admin recebe o link na resposta.
-    }
 
-    return { invitation, inviteUrl, emailSent };
+      return { invitation, inviteUrl, emailSent };
+    });
   }
 
   private static buildInvitationMail(
@@ -201,24 +207,29 @@ export class ClientInvitationService {
    */
   static async preview(token: string): Promise<InvitationPreview> {
     const tokenHash = createHash('sha256').update(token).digest('hex');
-    const invitation = await prisma.clientInvitation.findUnique({
-      where: { tokenHash },
-      select: {
-        id: true,
-        email: true,
-        role: true,
-        status: true,
-        expiresAt: true,
-        client: {
-          select: {
-            id: true,
-            nome: true,
-            cnpj: true,
-            organization: { select: { id: true, nome: true, slug: true } },
+    const organizationId = await resolveClientInvitationOrganizationId(tokenHash);
+    if (organizationId === null) throw new ClientInvitationNotFoundError();
+
+    const invitation = await runWithTenant({ organizationId }, () =>
+      prisma.clientInvitation.findUnique({
+        where: { tokenHash },
+        select: {
+          id: true,
+          email: true,
+          role: true,
+          status: true,
+          expiresAt: true,
+          client: {
+            select: {
+              id: true,
+              nome: true,
+              cnpj: true,
+              organization: { select: { id: true, nome: true, slug: true } },
+            },
           },
         },
-      },
-    });
+      })
+    );
 
     if (!invitation) throw new ClientInvitationNotFoundError();
 
@@ -242,79 +253,84 @@ export class ClientInvitationService {
     senhaHash: string
   ): Promise<{ user: { id: number; nome: string; email: string; isClient: boolean } }> {
     const tokenHash = createHash('sha256').update(token).digest('hex');
-    const invitation = await prisma.clientInvitation.findUnique({
-      where: { tokenHash },
-      select: {
-        id: true,
-        clientId: true,
-        email: true,
-        role: true,
-        status: true,
-        expiresAt: true,
-      },
-    });
+    const organizationId = await resolveClientInvitationOrganizationId(tokenHash);
+    if (organizationId === null) throw new ClientInvitationNotFoundError();
 
-    if (!invitation) throw new ClientInvitationNotFoundError();
-    if (invitation.status !== 'PENDING') throw new ClientInvitationAlreadyAcceptedError();
-    if (invitation.expiresAt < new Date()) throw new ClientInvitationExpiredError();
-
-    let user = await prisma.user.findUnique({
-      where: { email: invitation.email },
-      select: { id: true, nome: true, email: true, isClient: true, senhaHash: true, organizationMemberships: { select: { id: true }, take: 1 } },
-    });
-
-    let userId: number;
-
-    if (user) {
-      // Usuário interno não pode virar cliente
-      if (user.organizationMemberships.length > 0) throw new InternalUserCannotBeClientError();
-
-      userId = user.id;
-
-      // Se não é cliente, marca como cliente e atualiza nome/senha se fornecidos
-      if (!user.isClient) {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            isClient: true,
-            nome: input.nome ?? user.nome,
-            senhaHash,
-          },
-        });
-      }
-      // Se já é cliente, apenas garante a membership (o nome/senha não mudam via convite)
-    } else {
-      // Cria novo usuário externo
-      const created = await prisma.user.create({
-        data: {
-          nome: input.nome,
-          email: invitation.email,
-          senhaHash,
-          isClient: true,
+    return runWithTenant({ organizationId }, async () => {
+      const invitation = await prisma.clientInvitation.findUnique({
+        where: { tokenHash },
+        select: {
+          id: true,
+          clientId: true,
+          email: true,
+          role: true,
+          status: true,
+          expiresAt: true,
         },
-        select: { id: true },
       });
-      userId = created.id;
-    }
 
-    // Cria/atualiza a membership no cliente
-    await prisma.clientMembership.upsert({
-      where: { clientId_userId: { clientId: invitation.clientId, userId } },
-      update: { role: invitation.role },
-      create: { clientId: invitation.clientId, userId, role: invitation.role },
+      if (!invitation) throw new ClientInvitationNotFoundError();
+      if (invitation.status !== 'PENDING') throw new ClientInvitationAlreadyAcceptedError();
+      if (invitation.expiresAt < new Date()) throw new ClientInvitationExpiredError();
+
+      let user = await prisma.user.findUnique({
+        where: { email: invitation.email },
+        select: { id: true, nome: true, email: true, isClient: true, senhaHash: true },
+      });
+
+      let userId: number;
+
+      if (user) {
+        // Usuário interno (em qualquer organização) não pode virar cliente
+        if (await userHasOrganizationMembership(user.id)) throw new InternalUserCannotBeClientError();
+
+        userId = user.id;
+
+        // Se não é cliente, marca como cliente e atualiza nome/senha se fornecidos
+        if (!user.isClient) {
+          await prisma.user.update({
+            where: { id: user.id },
+            data: {
+              isClient: true,
+              nome: input.nome ?? user.nome,
+              senhaHash,
+            },
+          });
+        }
+        // Se já é cliente, apenas garante a membership (o nome/senha não mudam via convite)
+      } else {
+        // Cria novo usuário externo
+        const created = await prisma.user.create({
+          data: {
+            nome: input.nome,
+            email: invitation.email,
+            senhaHash,
+            isClient: true,
+          },
+          select: { id: true },
+        });
+        userId = created.id;
+      }
+
+      // Cria/atualiza a membership no cliente
+      await prisma.clientMembership.upsert({
+        where: { clientId_userId: { clientId: invitation.clientId, userId } },
+        update: { role: invitation.role },
+        create: { clientId: invitation.clientId, userId, role: invitation.role },
+      });
+
+      // Marca convite como aceito
+      await prisma.clientInvitation.update({
+        where: { id: invitation.id },
+        data: { status: 'ACCEPTED', acceptedAt: new Date() },
+      });
+
+      const finalUser = await prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { id: true, nome: true, email: true, isClient: true },
+      });
+
+      return { user: finalUser };
     });
-
-    // Marca convite como aceito
-    await prisma.clientInvitation.update({
-      where: { id: invitation.id },
-      data: { status: 'ACCEPTED', acceptedAt: new Date() },
-    });
-
-    const finalUser = await prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { id: true, nome: true, email: true, isClient: true },
-    });
-
-    return { user: finalUser };
   }
 }

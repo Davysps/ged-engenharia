@@ -99,6 +99,35 @@ enum DocumentOcrStatus {
   FAILED
 }
 
+// FASE 3 — Document Control 2.0
+enum DocumentFormat {
+  A0
+  A1
+  A2
+  A3
+  A4
+  A1_EQ
+  OUTRO
+}
+
+enum InformationState {
+  WIP
+  SHARED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum SuitabilityCode {
+  S0
+  S1
+  S2
+  S3
+  S4
+  S5
+  S6
+  S7
+}
+
 // --- MODELS ---
 
 // ADR-009: Organização Assinante (Raiz do Tenant SaaS)
@@ -272,6 +301,7 @@ model Contract {
   memberships ContractMembership[]
   documents   Document[]
   disciplines ContractDiscipline[]
+  documentTypes DocumentType[]
 
   // Relação Épico 4
   transmittals Transmittal[]
@@ -302,6 +332,44 @@ model ContractDiscipline {
 
   @@unique([contractId, codigo])
   @@index([contractId])
+}
+
+// FASE 3 — Tipos de Documento por Contrato (configuração de numeração e metadados)
+model DocumentType {
+  id                Int    @id @default(autoincrement())
+  contract          Contract @relation(fields: [contractId], references: [id])
+  contractId        Int
+  nome              String
+  codigo            String
+  descricao         String?
+  numberingPattern  String
+  format            DocumentFormat @default(A4)
+  metadataSchema    Json?
+  isActive          Boolean @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  fields            DocumentTypeField[]
+  documents         Document[]
+
+  @@unique([contractId, codigo])
+  @@index([contractId])
+}
+
+model DocumentTypeField {
+  id              Int    @id @default(autoincrement())
+  documentType    DocumentType @relation(fields: [documentTypeId], references: [id], onDelete: Cascade)
+  documentTypeId  Int
+  nome            String
+  key             String
+  tipo            String
+  obrigatorio     Boolean @default(false)
+  opcoes          String[]
+  ordem           Int     @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([documentTypeId])
 }
 
 model User {
@@ -337,6 +405,9 @@ model User {
   // Fase 1B: Sessões revogáveis (refresh token rotativo) e reset de senha
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
+
+  // FASE 3 — Check-in/Check-out de revisões
+  checkedOutRevisions Revision[] @relation("CheckedOutRevisions")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -406,6 +477,10 @@ model Document {
   contractDisciplineId Int?
   contractDiscipline   ContractDiscipline? @relation(fields: [contractDisciplineId], references: [id])
 
+  // FASE 3.3: tipo de documento (numeração configurável + metadados dinâmicos)
+  documentTypeId       Int?
+  documentType         DocumentType?       @relation(fields: [documentTypeId], references: [id], onDelete: Restrict)
+
   createdBy   User       @relation("UserCreatedDocuments", fields: [createdById], references: [id])
   createdById Int
   createdAt   DateTime   @default(now())
@@ -417,6 +492,7 @@ model Document {
   targetLinks DocumentLink[] @relation("TargetDocumentLinks")
 
   @@unique([contractId, codigoDocumento])
+  @@index([documentTypeId])
 }
 
 model Revision {
@@ -429,6 +505,27 @@ model Revision {
   status       RevisionStatus @default(EM_ELABORACAO)
   comments     Json? // Para futuro Markup/Redlining
   createdAt    DateTime       @default(now())
+
+  // FASE 3 — ISO 19650 (DEC-012)
+  informationState InformationState? @default(WIP)
+  suitabilityCode  SuitabilityCode?  @default(S1)
+  classification   String?
+
+  // FASE 3 — Formato físico
+  format           DocumentFormat? @default(A4)
+
+  // FASE 3 — Upload avançado
+  pageCount        Int?
+  thumbnailUrl     String?
+  originalFileName String?
+
+  // FASE 3 — Check-in/Check-out
+  checkedOutById   Int?
+  checkedOutAt     DateTime?
+  checkedOutBy     User?    @relation("CheckedOutRevisions", fields: [checkedOutById], references: [id])
+
+  // FASE 3 — Conversão Office→PDF / outros
+  convertedFrom    String?
 
   // ÉPICO 13: Full-Text Search Nativo — texto extraído localmente pelo worker
   // Python (PyMuPDF) para permitir busca de conteúdo dos PDFs.

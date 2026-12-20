@@ -1,27 +1,35 @@
 import type { Request, Response } from 'express';
-import { RevisionStatus, ApprovalStatus, ApprovalStage, DocumentOcrStatus } from '@prisma/client';
+import { Prisma, RevisionStatus, ApprovalStatus, ApprovalStage, DocumentOcrStatus } from '@prisma/client';
 import { prisma } from '../../prisma';
+import { runWithTenant } from '../../lib/tenantContext';
+import {
+  resolveContractScope,
+  resolveDocumentScope,
+} from '../../lib/db/adminBootstrap';
 import { generatePresignedUploadUrl, resolveFileReferences, uploadFileToS3 } from '../../services/s3.service';
 import type { AuthRequest } from '../../middlewares/auth.middleware';
 import { sendToOcrQueue } from '../../services/sqs.service';
 import { DocumentService } from './document.service';
 import {
   uploadDocumentSchema,
+  uploadRevisionSchema,
   presignedUrlSchema,
   documentListQuerySchema,
 } from './document.schemas';
+import { validateDocumentMetadata } from '../documentTypes/documentType.metadata';
 import { AuditService } from '../audit/audit.service';
 
 export const uploadDocument = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const parsed = uploadDocumentSchema.parse(req.body);
-    const { contractId, codigoDocumento, titulo, fileKey } = parsed;
+    const { contractId, titulo, fileKey } = parsed;
     const userId = req.userId;
 
     // ÉPICO 7.5: Vínculos opcionais de Planejamento e Disciplina do Contrato
     // Prisma (exactOptionalPropertyTypes) exige null — e não undefined — para FKs opcionais não preenchidas
     const workPackageId = parsed.workPackageId ?? null;
     const contractDisciplineId = parsed.contractDisciplineId ?? null;
+    const documentTypeId = parsed.documentTypeId ?? null;
 
     if (!userId) {
       res.status(401).json({ error: 'Usuário não autenticado.' });
@@ -42,7 +50,7 @@ export const uploadDocument = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    const [workPackage, discipline] = await Promise.all([
+    const [workPackage, discipline, documentType, contract] = await Promise.all([
       workPackageId === null
         ? null
         : prisma.workPackage.findFirst({
@@ -53,14 +61,104 @@ export const uploadDocument = async (req: AuthRequest, res: Response): Promise<v
         ? null
         : prisma.contractDiscipline.findFirst({
             where: { id: contractDisciplineId, contractId },
-            select: { id: true },
+            select: { id: true, codigo: true },
           }),
+      documentTypeId === null
+        ? null
+        : prisma.documentType.findFirst({
+            where: { id: documentTypeId, contractId },
+            include: { fields: { orderBy: [{ ordem: 'asc' }, { id: 'asc' }] } },
+          }),
+      prisma.contract.findUnique({
+        where: { id: contractId },
+        select: { codigo: true },
+      }),
     ]);
 
     if ((workPackageId !== null && !workPackage) || (contractDisciplineId !== null && !discipline)) {
       res.status(400).json({ error: 'Pacote ou disciplina não pertence a este contrato.' });
       return;
     }
+
+    // FASE 3.3: tipo de documento precisa pertencer ao contrato e estar ativo.
+    if (documentTypeId !== null && (!documentType || !documentType.isActive)) {
+      res.status(400).json({
+        error: 'Tipo de documento inválido, inativo ou não pertence a este contrato.',
+        code: 'DOCUMENT_TYPE_INVALID',
+      });
+      return;
+    }
+
+    // Validação dinâmica dos metadados contra o schema de campos do tipo.
+    if (documentType) {
+      const metadataIssues = validateDocumentMetadata(documentType.fields, parsed.metadata);
+      if (metadataIssues.length > 0) {
+        res.status(400).json({
+          error: 'Metadados inválidos para o tipo de documento.',
+          code: 'DOCUMENT_METADATA_INVALID',
+          issues: metadataIssues,
+        });
+        return;
+      }
+    }
+
+    // Numeração automática quando o cliente informa o tipo mas não o código.
+    let codigoDocumento = parsed.codigoDocumento?.trim() ?? '';
+    if (!codigoDocumento && documentType) {
+      try {
+        codigoDocumento = await DocumentService.generateNextDocumentCode(
+          contractId,
+          documentType,
+          {
+            disciplina: discipline?.codigo ?? null,
+            projeto: contract?.codigo ?? null,
+          }
+        );
+      } catch (numberingError: any) {
+        if (numberingError?.code === 'DOCUMENT_NUMBERING_EXHAUSTED') {
+          res.status(409).json({ error: numberingError.message, code: numberingError.code });
+          return;
+        }
+        throw numberingError;
+      }
+    }
+
+    const existingCode = await prisma.document.findFirst({
+      where: { contractId, codigoDocumento },
+      select: { id: true },
+    });
+    if (existingCode) {
+      res.status(409).json({
+        error: 'Já existe um documento com este código neste contrato.',
+        code: 'DOCUMENT_CODE_ALREADY_EXISTS',
+      });
+      return;
+    }
+
+    const metadataJson =
+      parsed.metadata !== undefined
+        ? (parsed.metadata as Prisma.InputJsonValue)
+        : undefined;
+    const baseDocumentData = {
+      contractId,
+      codigoDocumento,
+      titulo,
+      workPackageId,
+      contractDisciplineId,
+      documentTypeId,
+      createdById: userId,
+      ...(metadataJson !== undefined ? { metadata: metadataJson } : {}),
+    };
+    const revisionDefaults = {
+      informationState: parsed.informationState ?? 'WIP',
+      suitabilityCode: parsed.suitabilityCode ?? 'S1',
+      classification: parsed.classification ?? null,
+      format: parsed.format ?? documentType?.format ?? 'A4',
+      pageCount: parsed.pageCount ?? null,
+      thumbnailUrl: parsed.thumbnailUrl ?? null,
+      originalFileName: parsed.originalFileName ?? null,
+      convertedFrom: parsed.convertedFrom ?? null,
+    };
 
     // ── DOCUMENTO "CASCA" (SEM ARQUIVO FÍSICO) ─────────────────────────
     // REGRA DE NEGÓCIO (CRÍTICA): na engenharia real, o Planejador cadastra o
@@ -70,14 +168,7 @@ export const uploadDocument = async (req: AuthRequest, res: Response): Promise<v
     // (uploadRevision, que cria R0 quando não há revisão inicial).
     if (!fileKey) {
       const shellDocument = await prisma.document.create({
-        data: {
-          contractId,
-          codigoDocumento,
-          titulo,
-          workPackageId,
-          contractDisciplineId,
-          createdById: userId,
-        },
+        data: baseDocumentData,
       });
 
       // ÉPICO 12: Trilha de Auditoria — Cadastro de Esqueleto (sem físico)
@@ -91,6 +182,8 @@ export const uploadDocument = async (req: AuthRequest, res: Response): Promise<v
           codigoDocumento,
           titulo,
           hasFile: false,
+          documentTypeId,
+          ...(documentType ? { documentTypeCodigo: documentType.codigo } : {}),
         },
         ipAddress: req.ip ?? null,
       });
@@ -108,33 +201,29 @@ export const uploadDocument = async (req: AuthRequest, res: Response): Promise<v
 
     const newDocument = await prisma.document.create({
       data: {
-        contractId,
-        codigoDocumento,
-        titulo,
-        workPackageId,
-        contractDisciplineId,
-        createdById: userId,
+        ...baseDocumentData,
         revisions: {
           create: {
-            versionLabel: 'R0', 
-            filePath: filePath, 
-            fileHash: fileHash, 
-            status: RevisionStatus.EM_REVISAO, 
+            versionLabel: 'R0',
+            filePath: filePath,
+            fileHash: fileHash,
+            status: RevisionStatus.EM_REVISAO,
+            ...revisionDefaults,
             approvalWorkflows: {
               create: {
                 requesterId: userId,
                 status: ApprovalStatus.PENDENTE,
-                stage: ApprovalStage.VERIFICACAO 
-              }
-            }
-          }
-        }
+                stage: ApprovalStage.VERIFICACAO,
+              },
+            },
+          },
+        },
       },
       include: {
         revisions: {
-          include: { approvalWorkflows: true }
-        } 
-      }
+          include: { approvalWorkflows: true },
+        },
+      },
     });
 
     // INJEÇÃO ÉPICO 5: Disparo de evento assíncrono SQS para OCR
@@ -217,17 +306,14 @@ export const uploadRevision = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    // FASE 2 (Nível Enterprise): o body carrega a fileKey (JSON, não mais
-    // multipart via multer) — o arquivo já foi enviado direto ao S3.
-    const fileKey = (req.body?.fileKey ?? '').trim();
-    if (!fileKey) {
-      res.status(400).json({ error: 'Nenhum arquivo físico foi submetido.' });
-      return;
-    }
+    // FASE 3.3: valida o payload da revisão (fileKey + campos ISO 19650).
+    const parsedRevision = uploadRevisionSchema.parse(req.body);
+    const { fileKey } = parsedRevision;
 
     const document = await prisma.document.findUnique({
       where: { id: documentId },
       include: {
+        documentType: { select: { format: true, codigo: true } },
         revisions: {
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -265,6 +351,16 @@ export const uploadRevision = async (req: AuthRequest, res: Response): Promise<v
     // Reprovações internas (Verificação/Coordenação) NÃO desbloqueiam R+1:
     // o retrabalho usa a rota /internal-update mantendo a mesma revisão.
     const lastRevision = document.revisions[0];
+
+    // FASE 3.3: revisão em check-out por outro usuário bloqueia nova submissão.
+    if (lastRevision && lastRevision.checkedOutById !== null) {
+      res.status(409).json({
+        error:
+          'Existe uma revisão em check-out. Finalize o check-in antes de enviar uma nova revisão.',
+        code: 'REVISION_CHECKED_OUT',
+      });
+      return;
+    }
 
     if (lastRevision) {
       const approvals = lastRevision.approvalWorkflows ?? [];
@@ -327,8 +423,17 @@ export const uploadRevision = async (req: AuthRequest, res: Response): Promise<v
           documentId,
           versionLabel: nextVersionLabel,
           filePath: filePath,
-          fileHash: fileHash, 
-          status: RevisionStatus.EM_REVISAO, 
+          fileHash: fileHash,
+          status: RevisionStatus.EM_REVISAO,
+          // FASE 3.3: campos ISO 19650 / formato físico da nova revisão
+          informationState: parsedRevision.informationState ?? 'WIP',
+          suitabilityCode: parsedRevision.suitabilityCode ?? 'S1',
+          classification: parsedRevision.classification ?? null,
+          format: parsedRevision.format ?? document.documentType?.format ?? 'A4',
+          pageCount: parsedRevision.pageCount ?? null,
+          thumbnailUrl: parsedRevision.thumbnailUrl ?? null,
+          originalFileName: parsedRevision.originalFileName ?? null,
+          convertedFrom: parsedRevision.convertedFrom ?? null,
           approvalWorkflows: {
             create: {
               requesterId: userId,
@@ -366,7 +471,14 @@ export const uploadRevision = async (req: AuthRequest, res: Response): Promise<v
     });
 
     res.status(201).json(newRevision);
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.name === 'ZodError') {
+      res.status(400).json({
+        error:
+          error.issues?.map((issue: any) => issue.message).join('; ') || 'Payload inválido.',
+      });
+      return;
+    }
     console.error('[GED Engenharia] Erro ao processar a nova revisão:', error);
     res.status(500).json({ error: 'Erro interno ao registrar a revisão técnica.' });
   }
@@ -413,6 +525,15 @@ export const internalUpdateRevision = async (req: AuthRequest, res: Response): P
 
     if (!revision || revision.documentId !== documentId) {
       res.status(404).json({ error: 'Revisão não encontrada para este documento.' });
+      return;
+    }
+
+    // FASE 3.3: bloqueia correção interna quando outro usuário detém o check-out.
+    if (revision.checkedOutById !== null && revision.checkedOutById !== userId) {
+      res.status(409).json({
+        error: 'Esta revisão está em check-out por outro usuário.',
+        code: 'REVISION_CHECKED_OUT',
+      });
       return;
     }
 
@@ -548,6 +669,104 @@ export const internalUpdateRevision = async (req: AuthRequest, res: Response): P
   }
 };
 
+// ── FASE 3.3: CHECK-OUT / CHECK-IN DE REVISÃO ────────────────────────
+// POST /documents/:id/revisions/:revId/checkout → bloqueia a revisão mais
+// recente para edição (apenas Time interno autorizado do contrato).
+// POST /documents/:id/revisions/:revId/checkin  → libera o bloqueio (dono).
+const REVISION_LOCK_ERROR_STATUS: Record<string, number> = {
+  REVISION_NOT_FOUND: 404,
+  REVISION_ACCESS_DENIED: 403,
+  REVISION_NOT_EDITABLE: 409,
+  REVISION_ALREADY_CHECKED_OUT: 409,
+  REVISION_NOT_CHECKED_OUT: 409,
+};
+
+const parseRevisionLockParams = (
+  req: AuthRequest
+): { userId: number; documentId: number; revisionId: number } | null => {
+  const userId = req.userId;
+  const documentId = Number(req.params.id);
+  const revisionId = Number(req.params.revId);
+  if (
+    !userId ||
+    !Number.isInteger(documentId) ||
+    documentId <= 0 ||
+    !Number.isInteger(revisionId) ||
+    revisionId <= 0
+  ) {
+    return null;
+  }
+  return { userId, documentId, revisionId };
+};
+
+export const checkoutRevision = async (req: AuthRequest, res: Response): Promise<void> => {
+  const params = parseRevisionLockParams(req);
+  if (!params) {
+    res.status(400).json({ error: 'IDs de documento ou revisão inválidos.' });
+    return;
+  }
+  const { userId, documentId, revisionId } = params;
+  const contractId = req.contractId;
+
+  try {
+    const revision = await DocumentService.checkoutRevision(documentId, revisionId, userId);
+    if (contractId) {
+      await AuditService.log({
+        userId,
+        contractId,
+        action: 'REVISION_CHECKOUT',
+        entity: 'Revision',
+        entityId: revision.id,
+        details: { documentId, versionLabel: revision.versionLabel },
+        ipAddress: req.ip ?? null,
+      });
+    }
+    res.status(200).json(revision);
+  } catch (error: any) {
+    const status = error?.code ? REVISION_LOCK_ERROR_STATUS[error.code] : undefined;
+    if (status) {
+      res.status(status).json({ error: error.message, code: error.code });
+      return;
+    }
+    console.error('[GED Engenharia] Erro ao realizar check-out da revisão:', error);
+    res.status(500).json({ error: 'Erro interno ao realizar check-out da revisão.' });
+  }
+};
+
+export const checkinRevision = async (req: AuthRequest, res: Response): Promise<void> => {
+  const params = parseRevisionLockParams(req);
+  if (!params) {
+    res.status(400).json({ error: 'IDs de documento ou revisão inválidos.' });
+    return;
+  }
+  const { userId, documentId, revisionId } = params;
+  const contractId = req.contractId;
+
+  try {
+    const revision = await DocumentService.checkinRevision(documentId, revisionId, userId);
+    if (contractId) {
+      await AuditService.log({
+        userId,
+        contractId,
+        action: 'REVISION_CHECKIN',
+        entity: 'Revision',
+        entityId: revision.id,
+        details: { documentId, versionLabel: revision.versionLabel },
+        ipAddress: req.ip ?? null,
+      });
+    }
+    res.status(200).json(revision);
+  } catch (error: any) {
+    const status = error?.code ? REVISION_LOCK_ERROR_STATUS[error.code] : undefined;
+    if (status) {
+      res.status(status).json({ error: error.message, code: error.code });
+      return;
+    }
+    console.error('[GED Engenharia] Erro ao realizar check-in da revisão:', error);
+    res.status(500).json({ error: 'Erro interno ao realizar check-in da revisão.' });
+  }
+};
+
 // ÉPICO 13: Webhook Recebedor do Worker Python (OCR Local / PyMuPDF).
 // Recebe o texto extraído do PDF e grava na Revision, além de atualizar o
 // status de OCR do documento. Retroativo ao ÉPICO 5 (AWS Textract) quando o
@@ -565,31 +784,41 @@ export const updateMetadataWebhook = async (req: Request, res: Response): Promis
       const documentId = Number(body.documentId ?? id);
       const status = body.status === 'FAILED' ? DocumentOcrStatus.FAILED : DocumentOcrStatus.COMPLETED;
 
-      const updated = await prisma.$transaction(async (tx) => {
-        // 1. Grava o texto extraído na revisão correspondente
-        const existingRevision = await tx.revision.findFirst({
-          where: { id: revisionId, documentId },
-          select: { id: true },
-        });
-        if (!existingRevision) {
-          throw new Error('REVISION_DOCUMENT_MISMATCH');
-        }
+      const scope = await resolveDocumentScope(documentId);
+      if (!scope) {
+        res.status(404).json({ error: 'Revisão não encontrada para este documento.' });
+        return;
+      }
 
-        const revision = await tx.revision.update({
-          where: { id: revisionId },
-          data: { extractedText: body.extractedText ?? null },
-          select: { id: true, documentId: true },
-        });
+      const updated = await runWithTenant(
+        { contractId: scope.contractId, organizationId: scope.organizationId },
+        () =>
+          prisma.$transaction(async (tx) => {
+            // 1. Grava o texto extraído na revisão correspondente
+            const existingRevision = await tx.revision.findFirst({
+              where: { id: revisionId, documentId },
+              select: { id: true },
+            });
+            if (!existingRevision) {
+              throw new Error('REVISION_DOCUMENT_MISMATCH');
+            }
 
-        // 2. Atualiza o status de OCR do documento (mantém o Document como fonte
-        //    para a exibição do badge de OCR no detalhamento)
-        const updatedDocument = await tx.document.update({
-          where: { id: Number(documentId) },
-          data: { ocrStatus: status as DocumentOcrStatus },
-        });
+            const revision = await tx.revision.update({
+              where: { id: revisionId },
+              data: { extractedText: body.extractedText ?? null },
+              select: { id: true, documentId: true },
+            });
 
-        return { revision, updatedDocument };
-      });
+            // 2. Atualiza o status de OCR do documento (mantém o Document como fonte
+            //    para a exibição do badge de OCR no detalhamento)
+            const updatedDocument = await tx.document.update({
+              where: { id: Number(documentId) },
+              data: { ocrStatus: status as DocumentOcrStatus },
+            });
+
+            return { revision, updatedDocument };
+          })
+      );
 
       res.status(200).json(updated);
     } catch (error) {
@@ -606,15 +835,25 @@ export const updateMetadataWebhook = async (req: Request, res: Response): Promis
   // ── FORMATO LEGADO (ÉPICO 5): { ocrStatus, metadata } ──
   const { ocrStatus, metadata } = body;
   try {
-    const updatedDocument = await prisma.document.update({
-      where: { id: Number(id) },
-      data: {
-        ocrStatus: ocrStatus as DocumentOcrStatus,
-        projectNumber: metadata?.projectNumber,
-        extractedRevision: metadata?.revision,
-        extractedMetadata: metadata?.rawTextractPayload,
-      },
-    });
+    const documentId = Number(id);
+    const scope = await resolveDocumentScope(documentId);
+    if (!scope) {
+      throw new Error('DOCUMENT_NOT_FOUND');
+    }
+
+    const updatedDocument = await runWithTenant(
+      { contractId: scope.contractId, organizationId: scope.organizationId },
+      () =>
+        prisma.document.update({
+          where: { id: documentId },
+          data: {
+            ocrStatus: ocrStatus as DocumentOcrStatus,
+            projectNumber: metadata?.projectNumber,
+            extractedRevision: metadata?.revision,
+            extractedMetadata: metadata?.rawTextractPayload,
+          },
+        })
+    );
 
     res.status(200).json(updatedDocument);
   } catch (error) {
@@ -654,11 +893,21 @@ export const listDocuments = async (req: AuthRequest, res: Response): Promise<vo
     // Validação Zod dos query params de busca avançada (busca, disciplinaId, pacoteId)
     const filters = documentListQuerySchema.parse(req.query);
 
-    // PATCH 10.4: Cliente só lista documentos que chegaram ao estágio CLIENTE.
-    const isClient = await getActorIsClient(userId);
+    const scope = await resolveContractScope(contractId);
+    if (!scope) {
+      res.status(403).json({ error: 'Acesso negado a este contrato.' });
+      return;
+    }
 
-    // Delega a query + verificação de RBAC (multi-tenant) para o service
-    const documents = await DocumentService.listDocuments(contractId, userId, filters, { isClient });
+    // PATCH 10.4: Cliente só lista documentos que chegaram ao estágio CLIENTE.
+    const documents = await runWithTenant(
+      { userId, contractId, organizationId: scope.organizationId },
+      async () => {
+        const isClient = await getActorIsClient(userId);
+        // Delega a query + verificação de RBAC (multi-tenant) para o service
+        return DocumentService.listDocuments(contractId, userId, filters, { isClient });
+      }
+    );
 
     res.status(200).json(documents);
   } catch (error: any) {

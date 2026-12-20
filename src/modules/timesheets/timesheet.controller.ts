@@ -1,5 +1,10 @@
 import { Response } from 'express';
 import type { AuthRequest } from '../../middlewares/auth.middleware';
+import { runWithTenant } from '../../lib/tenantContext';
+import {
+  resolveDocumentScope,
+  resolveTimeLogScope,
+} from '../../lib/db/adminBootstrap';
 import { TimesheetService } from './timesheet.service';
 import {
   listTimeLogsQuerySchema,
@@ -25,7 +30,16 @@ export const listTimeLogs = async (req: AuthRequest, res: Response): Promise<voi
 
     const query = listTimeLogsQuerySchema.parse(req.query);
 
-    const timeLogs = await TimesheetService.listByDocument(query.documentId, userId);
+    const scope = await resolveDocumentScope(query.documentId);
+    if (!scope) {
+      res.status(403).json({ error: 'Acesso negado: você não tem permissão para este documento.' });
+      return;
+    }
+
+    const timeLogs = await runWithTenant(
+      { userId, contractId: scope.contractId, organizationId: scope.organizationId },
+      () => TimesheetService.listByDocument(query.documentId, userId)
+    );
     res.status(200).json(timeLogs);
   } catch (error: any) {
     if (error?.code === 'ACCESS_DENIED') {
@@ -52,7 +66,16 @@ export const createTimeLog = async (req: AuthRequest, res: Response): Promise<vo
     // REGRA NEGOCIAL: o userId vem do token JWT, nunca do body
     const data = createTimeLogSchema.parse(req.body);
 
-    const timeLog = await TimesheetService.create(userId, data);
+    const scope = await resolveDocumentScope(data.documentId);
+    if (!scope) {
+      res.status(403).json({ error: 'Acesso negado: você não tem permissão para este documento.' });
+      return;
+    }
+
+    const timeLog = await runWithTenant(
+      { userId, contractId: scope.contractId, organizationId: scope.organizationId },
+      () => TimesheetService.create(userId, data)
+    );
     res.status(201).json(timeLog);
   } catch (error: any) {
     if (error?.code === 'ACCESS_DENIED') {
@@ -82,7 +105,16 @@ export const deleteTimeLog = async (req: AuthRequest, res: Response): Promise<vo
 
     const { timeLogId } = timeLogIdParamSchema.parse(req.params);
 
-    const timeLog = await TimesheetService.remove(timeLogId, userId);
+    const scope = await resolveTimeLogScope(timeLogId);
+    if (!scope) {
+      res.status(404).json({ error: 'Apontamento não encontrado ou sem permissão para excluí-lo.' });
+      return;
+    }
+
+    const timeLog = await runWithTenant(
+      { userId, contractId: scope.contractId, organizationId: scope.organizationId },
+      () => TimesheetService.remove(timeLogId, userId)
+    );
     res.status(200).json(timeLog);
   } catch (error: any) {
     if (error?.code === 'NOT_FOUND') {

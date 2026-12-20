@@ -1,8 +1,25 @@
-import { Prisma, ApprovalStage } from '@prisma/client';
+import { Prisma, ApprovalStage, RevisionStatus } from '@prisma/client';
 import { prisma } from '../../prisma';
 import * as XLSX from 'xlsx';
 import type { ContractRole, ClientRole } from '@prisma/client';
 import type { DocumentListQueryInput } from './document.schemas';
+import {
+  buildSequencedDocumentCode,
+  extractSequenceFromCode,
+} from './document.numbering';
+
+const REVISION_CHECKOUT_ROLES: ContractRole[] = [
+  'GESTOR',
+  'COORDENADOR',
+  'ENGENHEIRO',
+  'DOC_CONTROL',
+];
+
+function domainError(code: string, message: string): Error {
+  const error = new Error(message);
+  (error as any).code = code;
+  return error;
+}
 
 /**
  * PATCH 10.4: Opções de visibilidade por papel (RBAC do Portal do Cliente).
@@ -121,6 +138,9 @@ export class DocumentService {
         },
         contractDiscipline: true,
         workPackage: true,
+        documentType: {
+          select: { id: true, codigo: true, nome: true, format: true },
+        },
       },
     });
 
@@ -206,6 +226,11 @@ export class DocumentService {
         },
         contractDiscipline: true,
         workPackage: true,
+        documentType: {
+          include: {
+            fields: { orderBy: [{ ordem: 'asc' }, { id: 'asc' }] },
+          },
+        },
         revisions: {
           orderBy: { createdAt: 'asc' },
           include: {
@@ -373,5 +398,166 @@ export class DocumentService {
 
     const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
     return buffer as Buffer;
+  }
+
+  /**
+   * FASE 3.3: gera o próximo código de documento para um DocumentType,
+   * respeitando o `numberingPattern` e evitando colisões no contrato.
+   */
+  static async generateNextDocumentCode(
+    contractId: number,
+    documentType: { id: number; codigo: string; numberingPattern: string },
+    context: { disciplina?: string | null; projeto?: string | null }
+  ): Promise<string> {
+    const tokens = {
+      disciplina: context.disciplina ?? null,
+      projeto: context.projeto ?? null,
+      tipo: documentType.codigo,
+    };
+
+    const existing = await prisma.document.findMany({
+      where: { contractId, documentTypeId: documentType.id },
+      select: { codigoDocumento: true },
+    });
+
+    let maxSequence = 0;
+    for (const doc of existing) {
+      const sequence = extractSequenceFromCode(
+        documentType.numberingPattern,
+        tokens,
+        doc.codigoDocumento
+      );
+      if (sequence !== null && sequence > maxSequence) {
+        maxSequence = sequence;
+      }
+    }
+
+    let nextSequence = maxSequence + 1;
+    for (let attempt = 0; attempt < 10000; attempt += 1, nextSequence += 1) {
+      const candidate = buildSequencedDocumentCode(
+        documentType.numberingPattern,
+        tokens,
+        nextSequence
+      );
+      const collision = await prisma.document.findFirst({
+        where: { contractId, codigoDocumento: candidate },
+        select: { id: true },
+      });
+      if (!collision) return candidate;
+    }
+
+    throw domainError(
+      'DOCUMENT_NUMBERING_EXHAUSTED',
+      'Não foi possível gerar um código único para o documento.'
+    );
+  }
+
+  private static async requireRevisionEditor(
+    contractId: number,
+    userId: number
+  ): Promise<void> {
+    const actor = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { isClient: true },
+    });
+    const membership = await prisma.contractMembership.findUnique({
+      where: { userId_contractId: { userId, contractId } },
+      select: { role: true },
+    });
+
+    if (
+      actor?.isClient ||
+      !membership ||
+      !REVISION_CHECKOUT_ROLES.includes(membership.role)
+    ) {
+      throw domainError(
+        'REVISION_ACCESS_DENIED',
+        'Acesso negado: apenas o Time interno autorizado pode gerenciar check-out de revisões.'
+      );
+    }
+  }
+
+  /** FASE 3.3: bloqueia a revisão mais recente para edição (check-out). */
+  static async checkoutRevision(
+    documentId: number,
+    revisionId: number,
+    userId: number
+  ) {
+    const revision = await prisma.revision.findFirst({
+      where: { id: revisionId, documentId },
+      include: { document: { select: { contractId: true } } },
+    });
+    if (!revision) {
+      throw domainError('REVISION_NOT_FOUND', 'Revisão não encontrada para este documento.');
+    }
+
+    await this.requireRevisionEditor(revision.document.contractId, userId);
+
+    if (
+      revision.status !== RevisionStatus.EM_ELABORACAO &&
+      revision.status !== RevisionStatus.EM_REVISAO
+    ) {
+      throw domainError(
+        'REVISION_NOT_EDITABLE',
+        'Apenas revisões em elaboração ou em revisão podem entrar em check-out.'
+      );
+    }
+
+    const latest = await prisma.revision.findFirst({
+      where: { documentId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    });
+    if (!latest || latest.id !== revisionId) {
+      throw domainError(
+        'REVISION_NOT_EDITABLE',
+        'Apenas a revisão mais recente pode entrar em check-out.'
+      );
+    }
+
+    if (revision.checkedOutById !== null) {
+      if (revision.checkedOutById === userId) return revision;
+      throw domainError(
+        'REVISION_ALREADY_CHECKED_OUT',
+        'Esta revisão já está em check-out por outro usuário.'
+      );
+    }
+
+    return prisma.revision.update({
+      where: { id: revisionId },
+      data: { checkedOutById: userId, checkedOutAt: new Date() },
+    });
+  }
+
+  /** FASE 3.3: libera o check-out da revisão (apenas o dono do bloqueio). */
+  static async checkinRevision(
+    documentId: number,
+    revisionId: number,
+    userId: number
+  ) {
+    const revision = await prisma.revision.findFirst({
+      where: { id: revisionId, documentId },
+      include: { document: { select: { contractId: true } } },
+    });
+    if (!revision) {
+      throw domainError('REVISION_NOT_FOUND', 'Revisão não encontrada para este documento.');
+    }
+
+    await this.requireRevisionEditor(revision.document.contractId, userId);
+
+    if (revision.checkedOutById === null) {
+      throw domainError('REVISION_NOT_CHECKED_OUT', 'Esta revisão não está em check-out.');
+    }
+    if (revision.checkedOutById !== userId) {
+      throw domainError(
+        'REVISION_ACCESS_DENIED',
+        'Apenas o usuário que realizou o check-out pode finalizá-lo.'
+      );
+    }
+
+    return prisma.revision.update({
+      where: { id: revisionId },
+      data: { checkedOutById: null, checkedOutAt: null },
+    });
   }
 }

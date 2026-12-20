@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   HardHat,
   Cloud,
+  FileType,
 } from 'lucide-react';
 
 // 1. Componente interno que consome o contexto e constrói a UI (Top Navigation Bar)
@@ -65,6 +66,12 @@ const ContractLayoutInner: React.FC = () => {
       label: 'Documentos',
       icon: FolderOpen,
       active: location.pathname.includes('/documents'),
+    },
+    {
+      to: `${basePath}/document-types`,
+      label: 'Tipos de Documento',
+      icon: FileType,
+      active: location.pathname.includes('/document-types'),
     },
     {
       to: `${basePath}/approvals`,

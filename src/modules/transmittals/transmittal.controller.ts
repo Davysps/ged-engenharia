@@ -1,6 +1,8 @@
 import { Request, Response, RequestHandler } from 'express';
 import { prisma } from '../../prisma';
 import { ApprovalStatus, ApprovalStage } from '@prisma/client';
+import { runWithTenant } from '../../lib/tenantContext';
+import { resolveTransmittalScope } from '../../lib/db/adminBootstrap';
 import { createTransmittalSchema } from './transmittal.schemas';
 import { AuditService } from '../audit/audit.service';
 
@@ -220,18 +222,29 @@ export class TransmittalController {
       const transmittalId = Number(req.params.transmittalId);
       const { zipUrl, pdfCapaUrl, errorMsg } = req.body;
 
-      if (errorMsg) {
-        await prisma.transmittal.update({ where: { id: transmittalId }, data: { status: 'ERRO' } });
-        res.status(200).json({ message: 'Erro registado.' });
+      const scope = await resolveTransmittalScope(transmittalId);
+      if (!scope) {
+        res.status(500).json({ error: 'Erro no Webhook.' });
         return;
       }
 
-      await prisma.transmittal.update({
-        where: { id: transmittalId },
-        data: { status: 'CONCLUIDO', zipUrl, pdfCapaUrl }
-      });
+      await runWithTenant(
+        { contractId: scope.contractId, organizationId: scope.organizationId },
+        async () => {
+          if (errorMsg) {
+            await prisma.transmittal.update({ where: { id: transmittalId }, data: { status: 'ERRO' } });
+            res.status(200).json({ message: 'Erro registado.' });
+            return;
+          }
 
-      res.status(200).json({ message: 'Sucesso.' });
+          await prisma.transmittal.update({
+            where: { id: transmittalId },
+            data: { status: 'CONCLUIDO', zipUrl, pdfCapaUrl }
+          });
+
+          res.status(200).json({ message: 'Sucesso.' });
+        }
+      );
     } catch (error) {
       res.status(500).json({ error: 'Erro no Webhook.' });
     }

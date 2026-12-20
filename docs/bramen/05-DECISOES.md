@@ -201,6 +201,93 @@
 - **Consequência:** usuário interno recebe 403 `PORTAL_ONLY_FOR_CLIENTS`; cliente sem vínculo recebe lista
   vazia; login de `isClient` redireciona para `/portal`.
 
+## DEC-023 — RLS Runtime: arquitetura de pools + adminPrisma + RlsPool + withRlsContext
+- **Data:** 2026-12-16
+- **Status:** aceita
+- **Decisão:**
+  1. **`RlsPool`** (classe em `src/lib/db/rlsPool.ts`): estende `pg.Pool`; no `connect()` aplica o contexto de
+     tenant (`app.organization_id`, `app.contract_id`, `app.user_id`) via `set_config(..., false)` lendo o
+     `tenantStorage` (ALS) — `is_local = false` para valer fora de transação; no `release` executa
+     `RESET_CONTEXT_SQL` (limpa as 3 variáveis); se o reset falhar, a conexão é destruída em vez de devolvida
+     ao pool com contexto residual.
+  2. **`withRlsContext`** (`src/lib/db/rls.ts`): helper para jobs/workers que precisam de contexto em uma
+     única transação — usa `SET LOCAL` (vale só dentro da transação).
+  3. **`adminPrisma`** (`src/lib/db/adminPool.ts`): instancia `PrismaClient` com `PrismaPg(adminPool, { disposeExternalPool: true })`
+     conectado via `ADMIN_DATABASE_URL` (role dono/BYPASSRLS); fallback para `DATABASE_URL` em dev/test sem
+     `ADMIN_DATABASE_URL`. Em produção, **sem `ADMIN_DATABASE_URL`** emite warning; se `DATABASE_URL` apontar
+     para role de aplicação (NOBYPASSRLS), o bootstrap falha — obrigatório provisionar `ADMIN_DATABASE_URL`
+     separadamente.
+  4. **`adminBootstrap.ts`** helpers de resolução de escopo (ex.: `resolveContractScope`,
+     `resolveDocumentScope`, `findContractMembershipOrganizationIds`, etc.) usam `adminPrisma` para descobrir
+     o tenant **antes** de aplicar o contexto RLS; as middlewares de escopo chamam esses helpers e depois
+     envolvem o handler em `runWithTenant`.
+  5. **Autorização e dados operacionais SEMPRE via `prisma` (pool normal + RlsPool)** sob contexto RLS.
+     `adminPrisma` é **apenas** para bootstrap estreito de escopo (login, convites, criação de org, webhooks).
+  6. `PrismaPg` criado com `{ disposeExternalPool: true }` em `src/prisma.ts` e `src/lib/db/adminPool.ts` para
+     evitar vazamento de conexões no shutdown.
+- **Racional:** separação clara de responsabilidades — pool normal (RLS enforçado) para dados, pool admin
+  (BYPASSRLS) para descobrir escopo antes de haver tenant ativo, transação local para workers. O `adminPrisma`
+  **não** substitui a validação de membership; ele resolve o `organizationId`/`contractId` que o middleware
+  valida via `runWithTenant` + `prisma.contractMembership.findUnique`.
+- **Consequência:** suíte `rls_runtime` testa swap real de role NOBYPASSRLS + HTTP; middlewares de escopo
+  atualizados; script `rls:setup-role` provisiona `bramen_app` (LOGIN NOBYPASSRLS, grants DML/sequences,
+  verifica `rolsuper=false`/`rolbypassrls=false`); `.env.example` atualizado com `ADMIN_DATABASE_URL`,
+  `APP_DB_PASSWORD`.
+
+## DEC-024 — Fix crítico ALS: `runWithTenant` reescrito para hooks LAZY do Prisma
+- **Data:** 2026-12-16
+- **Status:** aceita
+- **Problema:** hooks de query do Prisma Client Extensions (`$allOperations`) rodam **LAZY** — o delegate
+  (`prisma.model.findMany()`) retorna uma `PrismaPromise`; a execução real (onde o hook injeta o `contractId`)
+  ocorre no `then`/`await`, **fora** do escopo síncrono do `AsyncLocalStorage`. Callbacks síncronos em
+  `runWithTenant(ctx, () => prisma.x())` faziam o hook + o checkout do `RlsPool` rodarem sem contexto ALS →
+  extensão não injetava filtro E `set_config` recebia contexto vazio → sob RLS real a app quebraria
+  (403/404 em tudo) e a extensão não protegia nada.
+- **Fix:** `runWithTenant` agora executa o callback **dentro** do contexto ALS adotando a `PrismaPromise`:
+  ```ts
+  export const runWithTenant = <T>(ctx: TenantContext, fn: () => T | Promise<T>): Promise<Awaited<T>> => {
+    return tenantStorage.run(ctx, async () => fn()) as Promise<Awaited<T>>;
+  };
+  ```
+  A chamada `fn()` ocorre dentro do `tenantStorage.run`, então quando a promise é aguardada, o hook do Prisma
+  lê o ALS correto E o `RlsPool.connect()` (que roda no checkout preguiçoso) também vê o contexto.
+- **Validação empírica:** probes em `tests/scratch-ext-probe.test.ts` (deletado após validação) provaram
+  os 6 padrões perigosos: `findUnique` null, `findMany` filtrado, `Promise.all(map)` por org correta,
+  update cross-tenant rejeita, create herda `contractId`, async callback ok. Suíte completa 224 testes verde.
+- **Consequência:** padrões `.map()` + `Promise.all` (ex.: `organization.controller.ts`), `.then()` chains
+  em middlewares, e callbacks síncronos agora funcionam corretamente sob RLS. Nenhuma alteração necessária
+  no código consumidor além do uso correto de `runWithTenant`.
+
+## DEC-025 — Viewer PDF/DXF, markup, comparação de revisões e MDR 2.0 no browser (Fase 3.6)
+- **Data:** 2026-12-19
+- **Status:** aceita
+- **Decisão:**
+  1. **PDF viewer:** `pdfjs-dist` com worker empacotado pelo Vite (`?url`), renderização em `<canvas>`
+     (`page.render({ canvas, viewport, transform })`) e destroy via `loadingTask.destroy()`; fallback de
+     extração de texto (`extractPdfText`) quando `Revision.extractedText` do OCR ainda não existe.
+  2. **DXF viewer:** `dxf-parser` para geometria/layers/textos + `three` (WebGLRenderer, OrthographicCamera,
+     LineSegments, Sprites) com enquadramento por bounds, pan/zoom/recentralizar; falhas exibem estado de
+     erro com link para baixar o arquivo original.
+  3. **Markup/redlining:** anotações de retângulo, caneta e texto em coordenadas normalizadas (0..1) por
+     página, persistidas localmente por documento/revisão (`localStorage` com fallback silencioso quando
+     indisponível); ações de desfazer/limpar no viewer.
+  4. **Comparação de revisões:** diff textual (`diff` por palavras, contagem de adicionadas/removidas) +
+     comparação visual apenas para PDFs (lado a lado ou sobreposição com opacidade e navegação de páginas);
+     fallback de extração de texto via PDF.js quando o OCR ainda não indexou.
+  5. **MDR 2.0:** exportação `.xlsx` gerada no browser com `write-excel-file` (colunas selecionáveis +
+     metadados dinâmicos enriquecidos via `GET /documents/:id`, com fallback parcial) e importação com
+     `read-excel-file` (detecção automática de cabeçalhos PT-BR/EN, mapeamento editável, preview validado
+     espelhando as regras do backend e criação em lote de documentos casca via `POST /documents/upload` sem
+     `fileKey`). `xlsx` (vulnerabilidades high sem correção) foi removido do frontend.
+  6. **Busca full-text PT-BR:** `normalizeSearchText`/`splitHighlight` normalizam acentos e caixa para
+     destacar ocorrências em código/título sem alterar o texto original; banner indica o modo de busca.
+- **Racional:** manter processamento no browser elimina dependência de backend para geração/leitura de
+  planilhas e permite validar o lote antes de criar documentos; separar helpers puros (parse DXF, markup,
+  diff, mapeamento MDR, busca) dos componentes WebGL/canvas permite testes unitários reais em jsdom.
+- **Consequência:** novas dependências frontend (`pdfjs-dist`, `three`, `dxf-parser`, `diff`,
+  `write-excel-file`, `read-excel-file`); converters DWG/ODA no worker seguem fora do escopo desta etapa
+  (campo `convertedFrom` já existe no schema). Testes Vitest/RTL cobrem libs, viewer, comparação, MDR e
+  `DocumentList`; `vitest.config.ts` usa `testTimeout`/`hookTimeout` de 15s para suítes RTL pesadas.
 
 ---
 
@@ -210,7 +297,7 @@
 |---|---|---|---|
 | O1 | ~~Provedor de e-mail transacional~~ | 1/4 | ✅ AWS SES (DEC-015; Resend como fallback pela mesma interface) |
 | O2 | ~~Dados legados a migrar~~ | 1 | ✅ Backfill do banco atual (DEC-016) |
-| O3 | Estratégia DWG/DXF | 3 | PDF plotado · DXF viewer · conversão ODA no worker |
+| O3 | Estratégia DWG/DXF | 3/4 | 🔄 DXF viewer nativo entregue (DEC-025); conversão DWG/ODA no worker permanece em aberto |
 | O4 | Provedor de IA e orçamento | 5 | OpenAI · Gemini · Azure · chave do cliente |
 | O5 | Gateway de pagamento | 8 | Stripe · Asaas · Pagar.me |
 | O6 | Alvo de deploy | 8 | ECS Fargate + CloudFront · PaaS |

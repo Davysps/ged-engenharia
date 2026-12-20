@@ -1,6 +1,6 @@
 # Bramen Docs — Roadmap por Fases
 
-> **Documento vivo.** Última atualização: 2026-12-15.
+> **Documento vivo.** Última atualização: 2026-12-19.
 > Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
 > Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
 
@@ -21,10 +21,10 @@
 
 | Fase | Nome | Status | Branch |
 |---|---|---|---|
-| 0 | Fundação do programa Bramen Docs | **EM ANDAMENTO** | `feat/fase-0-fundacao` |
-| 1 | Núcleo multi-tenant da consultoria | **EM ANDAMENTO** | `feat/fase-1-nucleo-multi-tenant` |
-| 2 | Design System & Experiência Bramen | Não iniciada | — |
-| 3 | Document Control 2.0 | Não iniciada | — |
+| 0 | Fundação do programa Bramen Docs | **Concluída** | `feat/fase-0-fundacao` (mergeada) |
+| 1 | Núcleo multi-tenant da consultoria | **Concluída** | `feat/fase-1-nucleo-multi-tenant` (mergeada) |
+| 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
+| 3 | Document Control 2.0 | **EM ANDAMENTO** | `feat/fase-3-document-control` |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | Não iniciada | — |
 | 5 | Inteligência Bramen (IA) | Não iniciada | — |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
@@ -166,15 +166,71 @@ o portal (DEC-022).
 verdes, typecheck/lint/build limpos. Aguardando OK do usuário para merge na `main`.
 
 **Pendências conhecidas (não bloqueiam o merge da Fase 1):**
-- RLS em runtime: falta trocar o `DATABASE_URL` para o role `bramen_app` e propagar o contexto por transação
-  em todas as rotas/workers (pré-requisito do deploy de staging, DEC-021). Hoje a defesa ativa é a validação
-  server-side de membership; o SQL/role/testes de RLS já estão prontos.
 - `User.isClient=true` sem vínculo inferível (1 usuário no banco atual) — vincular pela UI de clientes.
 - Migrations reproduzem o schema em banco vazio; o banco de desenvolvimento segue com `db push` +
   `prisma db execute` do SQL de RLS (baseline documentado em `05-DECISOES.md`).
 - Testes usam o banco de desenvolvimento por padrão local (`DATABASE_URL`); no CI usam `DATABASE_URL_TEST`
   (Neon `ged_test`) ou o Postgres efêmero.
 - Portal do cliente ainda é read-only; aprovação/ciência/GRD entram na Fase 4.
+
+**Fase 2 — Design System concluída e mergeada na `main` (`97a3424`).**
+Tokens semânticos Tailwind v4 em `src/index.css`, UI kit `ged-frontend/src/ui/*` (Button, Badge, Card, Input,
+Textarea, Label, Select, Skeleton, Separator, Avatar, PageHeader, EmptyState, BrandMark, Dialog, DropdownMenu,
+Tabs, Tooltip, Command, ThemeToggle, Toaster, cn), `ThemeContext` com persistência `@GED:theme`, Vitest + RTL
+configurados no frontend (18 testes) e override de lint em `src/ui/**/*.tsx`. CI verde.
+
+**Fase 3 — em andamento na branch `feat/fase-3-document-control`.**
+Etapa 3.1 concluída: schema com enums `DocumentFormat`, `InformationState`, `SuitabilityCode`, models
+`DocumentType`/`DocumentTypeField` e campos ISO 19650/upload/check-out em `Revision`; migration
+`20261215220731_fase3_document_control` validada em banco vazio; policies RLS para `DocumentType` e
+`DocumentTypeField` em `20261216090000_fase3_rls_document_types`; `DocumentType` incluído no isolamento
+automático do Prisma.
+
+Etapa 3.2 concluída: API `/document-types?contractId=X` (listar, detalhar, criar, atualizar, remover)
+com validação Zod de `numberingPattern` (`{DISC}`, `{PROJ}`, `{TIPO}` e exatamente um `{SEQ}`/`{SEQ:0Nd}`),
+campos dinâmicos (`DocumentTypeField`), código único por contrato e papéis de escrita
+`GESTOR`/`COORDENADOR`/`DOC_CONTROL`; testes unitários e de integração incluindo negativos de tenant.
+
+Etapa 3.3 concluída: upload de documento/revisão aceita campos ISO 19650 (`informationState`,
+`suitabilityCode`, `classification`), formato físico (`format`), upload avançado (`pageCount`,
+`thumbnailUrl`, `originalFileName`, `convertedFrom`) e `metadata` dinâmico validado contra os campos
+do `DocumentType`; numeração automática pelo `numberingPattern` com sequência por tipo+contexto;
+check-out/check-in de revisão (`/documents/:id/revisions/:revId/checkout|checkin`) com lock
+exclusivo, RBAC interno, bloqueio de edição por terceiros e auditoria; `Document.documentTypeId`
+(migration `20261216100000_fase3_document_type_link`, ON DELETE RESTRICT → `409 DOCUMENT_TYPE_IN_USE`).
+Suíte backend: 21 arquivos / 147 testes verdes.
+
+Etapa 3.4 **CONCLUÍDA** (RLS Runtime Enablement): `RlsPool` aplica contexto tenant no checkout via
+`set_config(..., false)` lendo ALS + reset no release (erro no reset → conexão destruída);
+`withRlsContext` (`SET LOCAL`) para workers; `adminPrisma` (`ADMIN_DATABASE_URL`/BYPASSRLS) apenas
+para bootstrap estreito; autorização/dados sempre via `prisma` sob RLS; `PrismaPg` com
+`disposeExternalPool: true`; middlewares de escopo resolvem escopo via `adminBootstrap` + `runWithTenant`;
+script `rls:setup-role` idempotente para role `bramen_app` (NOBYPASSRLS); **bug crítico ALS corrigido**:
+`runWithTenant` reescrito para adotar `PrismaPromise` dentro do contexto ALS (hooks lazy do Prisma);
+teste de integração `rls_runtime.test.ts` com swap REAL de role NOBYPASSRLS (46 testes HTTP positivos/
+negativos + RLS fail-closed direto no Prisma); testes unitários de cobertura `auth-middleware-errors.test.ts`
+(31 testes, branches de erro); suíte completa 23 arquivos / 224 testes + 1 skipped, verde; coverage ≥80%
+nos arquivos alterados.
+
+Etapa 3.5 concluída: UI de tipos de documento (`/document-types`) com CRUD, editor de `numberingPattern`
+com preview em tempo real, campos dinâmicos de metadados (`string`/`number`/`boolean`/`enum`/`date`) e
+`metadataSchema` JSON validado; `UploadForm` integrado ao tipo de documento (numeração automática +
+metadados dinâmicos); `ContractRole` do frontend alinhado ao backend (`DOC_CONTROL`); testes Vitest + RTL
+em `tests/documentTypes/*` e `tests/documents/UploadForm.documentTypes.test.tsx`; lint/build verdes.
+
+Etapa 3.6 concluída: viewer nativo de PDF com PDF.js (paginação, zoom, carregamento lazy e worker Vite),
+viewer DXF com `dxf-parser` + three.js (pan/zoom/recentralizar, camadas, textos e fallback de erro/download),
+markup/redlining sobre PDF (retângulo/caneta/texto em coordenadas normalizadas, persistência local por
+revisão, desfazer/limpar), comparação de revisões (diff textual com contagem de palavras + comparação
+visual lado a lado/sobreposição de PDFs com fallback de extração PDF.js para OCR pendente), MDR 2.0 no
+browser (exportação `.xlsx` com colunas configuráveis + metadados dinâmicos e importação com mapeamento
+editável, preview validado e criação em lote de documentos casca; `xlsx` vulnerável substituído por
+`write-excel-file`/`read-excel-file`) e busca full-text PT-BR com destaque tolerante a acentos/caixa;
+testes unitários e RTL de libs, viewer, comparação, MDR e lista; `tsc -b`, lint (0 erros), build e suíte
+frontend (24 arquivos / 137 testes) verdes; cobertura dos arquivos 3.6: 91,06% statements e 94,28% linhas.
+
+**Status da Fase 3:** implementação concluída na branch `feat/fase-3-document-control`
+(etapas 3.1–3.6), aguardando **OK do usuário** para merge na `main`.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

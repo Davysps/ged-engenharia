@@ -18,6 +18,7 @@ import clientRoutes from './modules/clients/client.routes';
 import contractRoutes from './modules/contracts/contract.routes';
 import invitationRoutes from './modules/clients/invitation.routes';
 import portalRoutes from './modules/portal/portal.routes';
+import documentTypeRoutes from './modules/documentTypes/documentType.routes';
 
 dotenv.config();
 
@@ -129,6 +130,9 @@ export function createApp() {
   // Convites públicos do portal do cliente (pré-visualização e aceite)
   app.use('/invitations', invitationRoutes);
   app.use('/portal', portalRoutes);
+
+  // Fase 3.2: Tipos de documento e metadados dinâmicos (Document Control 2.0)
+  app.use('/document-types', documentTypeRoutes);
 
   return app;
 }

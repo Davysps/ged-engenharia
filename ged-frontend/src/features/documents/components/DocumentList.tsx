@@ -16,16 +16,40 @@ import { useDocumentsQuery } from '../hooks/useDocumentsQuery';
 import { EmitirGrdModal } from '../../transmittals/components/EmitirGrdModal';
 import {
   FileText, UploadCloud, Eye, History, Send,
-  Search, FilterX, Package, Download, MoreHorizontal, FilePenLine,
-  Clock, CheckCircle2, XCircle, Tag, AlertCircle,
+  Search, FilterX, Package, MoreHorizontal, FilePenLine,
+  Clock, CheckCircle2, XCircle, Tag, AlertCircle, FileSpreadsheet,
 } from 'lucide-react';
 import { UploadForm } from './UploadForm';
 import { DocumentViewer, type ViewerDocument, type ViewerRevision } from './DocumentViewer';
 import { RevisionUploadForm } from './RevisionUploadForm';
 import { RevisionHistoryModal } from './RevisionHistoryModal';
-import { documentService } from '../services/document.service';
+import { MdrModal } from '../mdr/components/MdrModal';
+import { splitHighlight } from '../lib/search';
 import type { DocumentListItem } from '../types/document.types';
 import type { RevisionStatus } from '../../../types/prisma-types';
+
+/** Destaca o termo buscado (tolerante a acentos/caixa) em código/título. */
+function HighlightedText({ text, query }: { text: string; query: string }) {
+  const segments = splitHighlight(text, query);
+  if (!query.trim() || !segments.some((segment) => segment.match)) return <>{text}</>;
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.match ? (
+          <mark
+            key={index}
+            data-testid="search-highlight"
+            className="rounded bg-amber-200 px-0.5 text-slate-900"
+          >
+            {segment.text}
+          </mark>
+        ) : (
+          <span key={index}>{segment.text}</span>
+        )
+      )}
+    </>
+  );
+}
 
 // ÉPICO 8: Removido o campo legado `disciplina` — depende de contractDiscipline e workPackage
 
@@ -112,8 +136,8 @@ export function DocumentList() {
   // ÉPICO 8: Acesso Rápido ao Histórico (Modal/Popover de Versões)
   const [historyDoc, setHistoryDoc] = useState<DocumentListItem | null>(null);
 
-  // ÉPICO 11: Exportação de MDR
-  const [isExporting, setIsExporting] = useState(false);
+  // MDR 2.0 (Fase 3.6): modal de exportação/importação
+  const [isMdrOpen, setIsMdrOpen] = useState(false);
 
   // Menu dropdown de ações por linha
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
@@ -155,29 +179,6 @@ export function DocumentList() {
 
   const hasActiveFilters = busca.trim() !== '' || disciplinaId !== '' || pacoteId !== '';
 
-  // ÉPICO 11: Exportação de MDR
-  const handleExportMDR = async () => {
-    if (!contractId) return;
-    try {
-      setIsExporting(true);
-      const blob = await documentService.exportMDR(contractId);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      const dateStr = new Date().toISOString().slice(0, 10);
-      link.href = url;
-      link.download = `MDR_Contrato_${dateStr}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Erro ao exportar MDR:', error);
-      alert('Erro ao exportar o MDR. Tente novamente.');
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
   const handleViewDocument = (url: string, nome: string, doc?: DocumentListItem, rev?: DocumentListItem['revisions'][0]) => {
     setSelectedFileUrl(url);
     setSelectedFileName(nome);
@@ -188,6 +189,9 @@ export function DocumentList() {
         titulo: doc.titulo,
         disciplina: doc.contractDiscipline?.nome,
         workPackage: doc.workPackage?.nome,
+        tipoDocumento: doc.documentType
+          ? `${doc.documentType.codigo} — ${doc.documentType.nome}`
+          : undefined,
       });
       setViewerAllRevisions(doc.revisions.map((r) => ({
         id: r.id,
@@ -250,7 +254,7 @@ export function DocumentList() {
           className="text-slate-900 hover:text-blue-600 hover:underline font-semibold transition-colors"
           title="Abrir detalhamento do documento"
         >
-          {getValue()}
+          <HighlightedText text={getValue()} query={debouncedBusca} />
         </Link>
       ),
     }),
@@ -262,7 +266,7 @@ export function DocumentList() {
           className="text-slate-600 hover:text-blue-600 hover:underline truncate transition-colors"
           title={`${getValue()} — Abrir detalhamento`}
         >
-          {getValue()}
+          <HighlightedText text={getValue()} query={debouncedBusca} />
         </Link>
       ),
     }),
@@ -401,7 +405,7 @@ export function DocumentList() {
         </div>
       ),
     }),
-  ], [contractId, canUpload, openMenuId, navigate]);
+  ], [contractId, canUpload, openMenuId, navigate, debouncedBusca]);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table API limitation
   const table = useReactTable({
@@ -455,6 +459,7 @@ export function DocumentList() {
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
                 placeholder="Buscar por código, título ou conteúdo do PDF..."
+                aria-label="Buscar documentos"
                 className="w-full pl-9 pr-3 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none text-sm"
               />
               {isFetching && (
@@ -505,15 +510,32 @@ export function DocumentList() {
             )}
 
             <button
-              onClick={handleExportMDR}
-              disabled={isExporting}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-emerald-700 border border-emerald-300 hover:bg-emerald-50 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={() => setIsMdrOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-emerald-700 border border-emerald-300 hover:bg-emerald-50 rounded-lg transition-colors"
+              title="Exportar ou importar o MDR (Master Document Register)"
             >
-              <Download className="w-4 h-4" />
-              {isExporting ? 'Exportando...' : 'Exportar MDR'}
+              <FileSpreadsheet className="w-4 h-4" />
+              MDR 2.0
             </button>
           </div>
         </div>
+
+        {/* Indicador de busca full-text (código/título/conteúdo extraído via OCR) */}
+        {debouncedBusca && (
+          <div
+            className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50/70 px-4 py-2 text-xs text-amber-900"
+            data-testid="search-mode-banner"
+          >
+            <Search className="w-3.5 h-3.5 text-amber-600" />
+            <span>
+              Busca full-text ativa para <strong>&ldquo;{debouncedBusca}&rdquo;</strong> — código,
+              título e conteúdo extraído dos PDFs (OCR/PyMuPDF).
+            </span>
+            <span className="ml-auto font-semibold">
+              {documents.length} resultado{documents.length !== 1 ? 's' : ''}
+            </span>
+          </div>
+        )}
 
         {/* Barra de Ações em Lote (bulk actions) */}
         {selectedRows.length > 0 && (
@@ -611,6 +633,17 @@ export function DocumentList() {
         onClose={() => setIsUploadModalOpen(false)}
         onSuccess={() => refetch()}
       />
+
+      {isMdrOpen && (
+        <MdrModal
+          contractId={contractId}
+          documents={documents}
+          disciplines={disciplines}
+          workPackages={workPackages}
+          onClose={() => setIsMdrOpen(false)}
+          onImported={() => refetch()}
+        />
+      )}
 
       <DocumentViewer
         isOpen={isViewerOpen}

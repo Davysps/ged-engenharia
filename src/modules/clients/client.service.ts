@@ -1,6 +1,14 @@
 import { prisma } from '../../prisma';
 import { SubscriptionService } from '../subscriptions/subscription.service';
+import { findUserMembershipInfoByEmail } from '../../lib/db/adminBootstrap';
 import type { ClientRole } from '@prisma/client';
+
+function isUniqueConstraintViolation(error: unknown, field: string): boolean {
+  const candidate = error as { code?: unknown; meta?: unknown; message?: unknown } | null;
+  if (!candidate || candidate.code !== 'P2002') return false;
+  const details = `${JSON.stringify(candidate.meta ?? {})} ${String(candidate.message ?? '')}`.toLowerCase();
+  return details.includes(field.toLowerCase());
+}
 
 export interface ClientInput {
   nome: string;
@@ -88,16 +96,25 @@ export class ClientService {
       if (existing) throw new ClientCnpjConflictError();
     }
 
-    return prisma.client.create({
-      data: {
-        nome: data.nome,
-        cnpj: data.cnpj ?? null,
-        organizationId,
-      },
-      include: {
-        _count: { select: { contracts: true, projects: true, memberships: true } },
-      },
-    });
+    try {
+      return await prisma.client.create({
+        data: {
+          nome: data.nome,
+          cnpj: data.cnpj ?? null,
+          organizationId,
+        },
+        include: {
+          _count: { select: { contracts: true, projects: true, memberships: true } },
+        },
+      });
+    } catch (error) {
+      // CNPJ é único globalmente; sob RLS o SELECT acima só enxerga a própria
+      // organização, então conflitos cross-org são detectados pela constraint.
+      if (data.cnpj && isUniqueConstraintViolation(error, 'cnpj')) {
+        throw new ClientCnpjConflictError();
+      }
+      throw error;
+    }
   }
 
   static async update(organizationId: number, clientId: number, data: ClientInput) {
@@ -112,16 +129,23 @@ export class ClientService {
       if (cnpjOwner && cnpjOwner.id !== clientId) throw new ClientCnpjConflictError();
     }
 
-    return prisma.client.update({
-      where: { id: clientId },
-      data: {
-        nome: data.nome,
-        cnpj: data.cnpj ?? null,
-      },
-      include: {
-        _count: { select: { contracts: true, projects: true, memberships: true } },
-      },
-    });
+    try {
+      return await prisma.client.update({
+        where: { id: clientId },
+        data: {
+          nome: data.nome,
+          cnpj: data.cnpj ?? null,
+        },
+        include: {
+          _count: { select: { contracts: true, projects: true, memberships: true } },
+        },
+      });
+    } catch (error) {
+      if (data.cnpj && isUniqueConstraintViolation(error, 'cnpj')) {
+        throw new ClientCnpjConflictError();
+      }
+      throw error;
+    }
   }
 
   /** Garante que o cliente existe na organização antes de tocar nos vínculos. */
@@ -151,12 +175,9 @@ export class ClientService {
   static async addMember(organizationId: number, clientId: number, email: string, role: ClientRole) {
     if (!(await this.assertClient(organizationId, clientId))) return null;
 
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true, isClient: true, organizationMemberships: { select: { id: true }, take: 1 } },
-    });
+    const user = await findUserMembershipInfoByEmail(email);
     if (!user) throw new ClientMemberUserNotFoundError();
-    if (user.organizationMemberships.length > 0) throw new ClientMemberIsInternalError();
+    if (user.hasOrganizationMembership) throw new ClientMemberIsInternalError();
 
     if (!user.isClient) {
       await prisma.user.update({ where: { id: user.id }, data: { isClient: true } });
