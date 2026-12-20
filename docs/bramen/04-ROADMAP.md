@@ -25,7 +25,7 @@
 | 1 | Núcleo multi-tenant da consultoria | **Concluída** | `feat/fase-1-nucleo-multi-tenant` (mergeada) |
 | 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
-| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Em andamento** (4.1 concluída) | `feat/fase-4-workflow-grd` |
+| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Em andamento** (4.1 e 4.2 concluídas) | `feat/fase-4-workflow-grd` |
 | 5 | Inteligência Bramen (IA) | Não iniciada | — |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
 | 7 | Analytics e Planejamento | Não iniciada | — |
@@ -241,6 +241,19 @@ herdam `templateStageId`/`requiredRole`/`dueAt`; máquina de estados pula opcion
 template e a GRD só cria carimbo `CLIENTE` quando o estágio é obrigatório; gatekeeper `CLIENTE` valida
 `ClientMembership`; suíte backend 25 arquivos / 240 testes verdes; cobertura 4.1: 90,6% statements e
 93,64% linhas.
+
+Etapa 4.2 concluída: tela de revisão com checklist por estágio (`WorkflowTemplateStage.checklist` e
+`ApprovalWorkflow.checklist`), comentários consolidados por revisão, download do PDF comentado e
+assinatura eletrônica do parecer (`signatureHash` SHA-256 canônico + `signerIp` + revisor + timestamp
+em `ApprovalWorkflow`, migration `20261220130000_fase4_review_signature`); backend valida o checklist
+na decisão (itens desconhecidos/malformados → 400; aprovação limpa exige todos os itens marcados;
+ressalvas/reprovação preservam o estado enviado), grava o hash da assinatura na auditoria e mantém o
+fluxo legado sem template; `GET /approvals` expõe checklist, prazo SLA e papel exigido; frontend
+(`ApprovalDashboard`, `DocumentDetail`, `ReviewChecklist`, `SignatureStamp`, `lib/review.ts`) permite
+marcar o checklist, exibe prazo/atraso, consolida comentários/anexos e mostra hash + revisor + IP +
+timestamp; testes unitários e de integração (incluindo cross-tenant) verdes; suíte backend 27 arquivos
+/ 252 testes e frontend 25 arquivos / 148 testes; cobertura 4.2: 100% linhas nos helpers
+`approvalChecklist`/`approvalSignature` e em `review.ts`/`ReviewChecklist`.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

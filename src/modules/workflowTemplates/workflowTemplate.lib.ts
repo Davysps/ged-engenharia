@@ -1,4 +1,5 @@
 import type { ApprovalStage, ContractRole, WorkflowStageMode } from '@prisma/client';
+import { getChecklistLabelIssues } from '../../lib/approvalChecklist';
 
 /** Ordem canônica dos estágios do fluxo de engenharia (DEC-008/010). */
 export const CANONICAL_STAGE_ORDER: ApprovalStage[] = ['VERIFICACAO', 'APROVACAO', 'CLIENTE'];
@@ -22,6 +23,7 @@ export interface StageConfig {
   isOptional: boolean;
   slaHours?: number | null;
   requiredRole?: ContractRole | null;
+  checklist?: string[] | null;
 }
 
 /** Fallback embutido: padrão 3 estágios sequenciais sem SLA/papel fixo. */
@@ -80,6 +82,9 @@ export function validateStageSequence(stages: StageConfig[]): string[] {
           `Papel ${role} não é permitido no estágio ${stage.stage}. Permitidos: ${STAGE_ROLE_CATALOG[stage.stage].join(', ')}.`
         );
       }
+    }
+    for (const message of getChecklistLabelIssues(stage.checklist)) {
+      errors.push(`${stage.stage}: ${message}`);
     }
   }
 

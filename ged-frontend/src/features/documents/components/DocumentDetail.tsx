@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { documentService } from '../services/document.service';
-import type { DocumentDetail, RevisionDetail, TransmittalItemDetail, ApprovalWorkflowDetail } from '../types/document.types';
+import type { DocumentDetail, RevisionDetail, TransmittalItemDetail, ApprovalWorkflowDetail, ApprovalChecklistItem } from '../types/document.types';
 import { DocumentViewer } from './DocumentViewer';
 import { RevisionUploadForm } from './RevisionUploadForm';
 import { TimesheetForm } from './TimesheetForm';
@@ -10,6 +10,16 @@ import { TimesheetList } from './TimesheetList';
 import { useTimesheet } from '../hooks/useTimesheet';
 import { WorkflowFlowchart, getWorkflowStageIndex } from './WorkflowFlowchart';
 import { InternalCorrectionForm } from './InternalCorrectionForm';
+import { ReviewChecklist } from './ReviewChecklist';
+import { SignatureStamp } from './SignatureStamp';
+import {
+  buildChecklistPayload,
+  consolidateRevisionComments,
+  formatDueAt,
+  isApprovalOverdue,
+  isChecklistComplete,
+  toggleChecklistItem,
+} from '../lib/review';
 import { usePermissions } from '../../../hooks/usePermissions';
 import type { ApprovalStatus, ApprovalStage } from '../../../types/prisma-types';
 import {
@@ -268,11 +278,13 @@ interface ApprovalHistoryEntryProps {
   actionStatus: Exclude<ApprovalStatus, 'PENDENTE'> | null;
   actionComments: string;
   actionFile: File | null;
+  checklist: ApprovalChecklistItem[];
   isSubmitting: boolean;
   onSelectStatus: (status: Exclude<ApprovalStatus, 'PENDENTE'>) => void;
   onCancel: () => void;
   onCommentsChange: (value: string) => void;
   onFileChange: (file: File | null) => void;
+  onToggleChecklist: (label: string, checked: boolean) => void;
   onSubmit: () => void;
 }
 
@@ -284,14 +296,18 @@ function ApprovalHistoryEntry({
   actionStatus,
   actionComments,
   actionFile,
+  checklist,
   isSubmitting,
   onSelectStatus,
   onCancel,
   onCommentsChange,
   onFileChange,
+  onToggleChecklist,
   onSubmit,
 }: ApprovalHistoryEntryProps) {
   const isPending = approval.status === 'PENDENTE';
+  const hasChecklist = (approval.checklist?.length ?? 0) > 0 || checklist.length > 0;
+  const interactiveChecklist = isPending && canAct && showDecisionForm;
 
   return (
     <div className="p-3 border border-gray-200 rounded-lg bg-white">
@@ -346,6 +362,19 @@ function ApprovalHistoryEntry({
             </span>
           </div>
         )}
+        {isPending && approval.dueAt && (
+          <div className="col-span-2">
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                isApprovalOverdue(approval.dueAt) ? 'text-red-600' : 'text-gray-500'
+              }`}
+            >
+              <Clock className="w-3 h-3" />
+              Prazo SLA: {formatDueAt(approval.dueAt)}
+              {isApprovalOverdue(approval.dueAt) ? ' — Atrasado' : ''}
+            </span>
+          </div>
+        )}
         {approval.comments && (
           <div className="col-span-2">
             <span className="text-gray-500 font-medium flex items-center gap-1.5">
@@ -383,11 +412,36 @@ function ApprovalHistoryEntry({
               title="Baixar arquivo comentado"
             >
               <Paperclip className="w-3.5 h-3.5" />
-              Baixar Arquivo Comentado
+              Baixar PDF Comentado
             </a>
           </div>
         )}
       </div>
+
+      {/* FASE 4.2: Checklist de revisão (editável durante a decisão) */}
+      {hasChecklist && (
+        <div className="mt-3 p-2.5 bg-gray-50 border border-gray-200 rounded-lg">
+          <p className="text-xs font-medium text-gray-600 mb-1.5">Checklist de revisão</p>
+          <ReviewChecklist
+            items={interactiveChecklist ? checklist : approval.checklist ?? checklist}
+            interactive={interactiveChecklist}
+            disabled={isSubmitting}
+            onToggle={onToggleChecklist}
+          />
+        </div>
+      )}
+
+      {/* FASE 4.2: Assinatura eletrônica do parecer (hash + revisor + IP + timestamp) */}
+      {approval.signatureHash && (
+        <div className="mt-3">
+          <SignatureStamp
+            signatureHash={approval.signatureHash}
+            reviewerName={approval.reviewer?.nome ?? null}
+            signerIp={approval.signerIp ?? null}
+            reviewedAt={approval.reviewedAt}
+          />
+        </div>
+      )}
 
       {/* PATCH 10.2: Painel de Decisão (só quando o carimbo está PENDENTE e o
           usuário tem permissão para agir naquele estágio) */}
@@ -433,7 +487,9 @@ function ApprovalHistoryEntry({
                 <label className="text-xs font-medium text-gray-600 block mb-1">
                   {actionStatus === 'REPROVADO'
                     ? 'Justificativa técnica (obrigatória)'
-                    : 'Comentário técnico (obrigatório)'}
+                    : actionStatus === 'APROVADO'
+                      ? 'Comentário técnico (opcional)'
+                      : 'Comentário técnico (obrigatório)'}
                 </label>
                 <textarea
                   value={actionComments}
@@ -446,28 +502,34 @@ function ApprovalHistoryEntry({
               </div>
 
               {/* PATCH 10.2: Anexo do PDF Comentado (apenas c/ comentários ou reprovação) */}
-              <div>
-                <label className="text-xs font-medium text-gray-600 block mb-1">
-                  Arquivo comentado (PDF) <span className="text-gray-400">— opcional</span>
-                </label>
-                <input
-                  type="file"
-                  accept=".pdf,.PDF"
-                  onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
-                  className="block w-full text-xs text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
-                />
-                {actionFile && (
-                  <p className="mt-1 text-xs text-gray-500 flex items-center gap-1">
-                    <Paperclip className="w-3 h-3" />
-                    {actionFile.name}
-                  </p>
-                )}
-              </div>
+              {actionStatus !== 'APROVADO' && (
+                <div>
+                  <label className="text-xs font-medium text-gray-600 block mb-1">
+                    Arquivo comentado (PDF) <span className="text-gray-400">— opcional</span>
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.PDF"
+                    onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
+                    className="block w-full text-xs text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
+                  />
+                  {actionFile && (
+                    <p className="mt-1 text-xs text-gray-500 flex items-center gap-1">
+                      <Paperclip className="w-3 h-3" />
+                      {actionFile.name}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="flex items-center gap-2">
                 <button
                   onClick={onSubmit}
-                  disabled={isSubmitting || (actionStatus !== 'APROVADO' && !actionComments.trim())}
+                  disabled={
+                    isSubmitting ||
+                    (actionStatus !== 'APROVADO' && !actionComments.trim()) ||
+                    (actionStatus === 'APROVADO' && !isChecklistComplete(checklist))
+                  }
                   className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60 rounded-lg text-xs font-medium transition-colors"
                 >
                   {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
@@ -512,11 +574,13 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
   const [actionStatus, setActionStatus] = useState<Exclude<ApprovalStatus, 'PENDENTE'> | null>(null);
   const [actionComments, setActionComments] = useState('');
   const [actionFile, setActionFile] = useState<File | null>(null);
+  const [actionChecklist, setActionChecklist] = useState<ApprovalChecklistItem[]>([]);
   const [isActionSubmitting, setIsActionSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const workflows = revision.approvalWorkflows ?? [];
   const pendingApproval = workflows.find((w) => w.status === 'PENDENTE') ?? null;
+  const consolidatedComments = consolidateRevisionComments(workflows);
 
   // Etapa 2.6 — RBAC por estágio da Máquina de Estados de Engenharia:
   //   VERIFICACAO → ENGENHEIRO/GESTOR/COORDENADOR
@@ -529,18 +593,29 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
     setActionStatus(null);
     setActionComments('');
     setActionFile(null);
+    setActionChecklist([]);
     setActionError(null);
   };
 
   const handleSelectStatus = (status: Exclude<ApprovalStatus, 'PENDENTE'>) => {
     if (!pendingApproval) return;
+    const checklist = (pendingApproval.checklist ?? []).map((item) => ({ ...item }));
 
-    // Aprovação limpa — ação imediata, sem formulário de comentários/anexo
+    // Aprovação limpa — ação imediata quando não há checklist; com checklist,
+    // abre o formulário para o revisor confirmar cada item antes de assinar.
     if (status === 'APROVADO') {
+      if (checklist.length > 0) {
+        setActionChecklist(checklist);
+        setActionFor(pendingApproval.id);
+        setActionStatus('APROVADO');
+        setActionError(null);
+        return;
+      }
       void runApprovalAction(pendingApproval.id, 'APROVADO');
       return;
     }
 
+    setActionChecklist(checklist);
     setActionFor(pendingApproval.id);
     setActionStatus(status);
     setActionError(null);
@@ -550,12 +625,19 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
     approvalId: number,
     status: Exclude<ApprovalStatus, 'PENDENTE'>,
     comments?: string,
-    file?: File | null
+    file?: File | null,
+    checklist: ApprovalChecklistItem[] = actionChecklist
   ) => {
     try {
       setIsActionSubmitting(true);
       setActionError(null);
-      await documentService.approveRevision(approvalId, status, comments, file ?? undefined);
+      await documentService.approveRevision(
+        approvalId,
+        status,
+        comments,
+        file ?? undefined,
+        buildChecklistPayload(checklist)
+      );
       resetAction();
       onApproved();
     } catch (error: unknown) {
@@ -579,11 +661,16 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
       );
       return;
     }
+    if (actionStatus === 'APROVADO' && !isChecklistComplete(actionChecklist)) {
+      setActionError('Conclua todos os itens do checklist antes de aprovar sem ressalvas.');
+      return;
+    }
     await runApprovalAction(
       pendingApproval.id,
       actionStatus ?? 'APROVADO',
       actionComments.trim() || undefined,
-      actionFile ?? undefined
+      actionFile ?? undefined,
+      actionChecklist
     );
   };
 
@@ -658,6 +745,55 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
             </div>
           </div>
 
+          {/* FASE 4.2: Tela de revisão — comentários consolidados de todos os
+              carimbos (inclui anexos de PDF comentado), em ordem cronológica. */}
+          {consolidatedComments.length > 0 && (
+            <div className="p-3 border border-amber-200 rounded-lg bg-amber-50/40">
+              <div className="flex items-center gap-2 mb-2">
+                <MessageSquare className="w-4 h-4 text-amber-600" />
+                <h4 className="font-semibold text-gray-800 text-sm">
+                  Comentários Consolidados da Revisão
+                </h4>
+              </div>
+              <div className="space-y-2">
+                {consolidatedComments.map((entry) => (
+                  <div key={`consolidated-${entry.id}`} className="bg-white border border-amber-100 rounded-lg p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <StageBadge stage={entry.stage} />
+                        <span className="font-medium text-gray-800">{entry.reviewerName}</span>
+                        <ActorBadge isClient={entry.isClient} />
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                          {entry.status.replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      {entry.reviewedAt && (
+                        <span className="text-gray-400">
+                          {new Date(entry.reviewedAt).toLocaleString('pt-BR')}
+                        </span>
+                      )}
+                    </div>
+                    {entry.comments && (
+                      <p className="mt-1.5 text-gray-700 whitespace-pre-wrap">{entry.comments}</p>
+                    )}
+                    {entry.commentedFileUrl && (
+                      <a
+                        href={entry.commentedFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download
+                        className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded-md text-[11px] font-medium transition-colors"
+                      >
+                        <Paperclip className="w-3 h-3" />
+                        Baixar PDF Comentado
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* PATCH 10.2: Histórico de Aprovações — Máquina de Estados.
               Todas as idas e vindas (Verificação → Aprovação → Cliente) são
               exibidas cronologicamente, cada carimbo como um registro novo. */}
@@ -688,11 +824,15 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
                       actionStatus={actionStatus}
                       actionComments={actionComments}
                       actionFile={actionFile}
+                      checklist={isPendingTarget ? actionChecklist : (approval.checklist ?? [])}
                       isSubmitting={isActionSubmitting}
                       onSelectStatus={handleSelectStatus}
                       onCancel={resetAction}
                       onCommentsChange={setActionComments}
                       onFileChange={setActionFile}
+                      onToggleChecklist={(label, checked) =>
+                        setActionChecklist((items) => toggleChecklistItem(items, label, checked))
+                      }
                       onSubmit={handleSubmitAction}
                     />
                   );

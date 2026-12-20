@@ -6,6 +6,15 @@ import { usePermissions } from '../../../hooks/usePermissions';
 import { documentService } from '../services/document.service';
 import { CheckCircle, XCircle, Clock, FileSignature, AlertCircle, ChevronDown, MessageSquare, Loader2, Paperclip } from 'lucide-react';
 import type { ApprovalStatus } from '../../../types/prisma-types';
+import type { ApprovalChecklistItem } from '../types/document.types';
+import { ReviewChecklist } from './ReviewChecklist';
+import {
+  buildChecklistPayload,
+  formatDueAt,
+  isApprovalOverdue,
+  isChecklistComplete,
+  toggleChecklistItem,
+} from '../lib/review';
 
 interface PendingApproval {
   id: number;
@@ -18,6 +27,10 @@ interface PendingApproval {
   stage: 'VERIFICACAO' | 'APROVACAO' | 'CLIENTE';
   stageLabel: string;
   isClient: boolean;
+  // FASE 4.2: checklist do parecer, SLA e papel exigido pelo template
+  checklist?: ApprovalChecklistItem[] | null;
+  dueAt?: string | null;
+  requiredRole?: string | null;
 }
 
 type ApprovalActionStatus = Exclude<ApprovalStatus, 'PENDENTE'>;
@@ -41,6 +54,7 @@ export function ApprovalDashboard() {
   const [actionStatus, setActionStatus] = useState<ApprovalActionStatus | null>(null);
   const [actionComments, setActionComments] = useState('');
   const [actionFile, setActionFile] = useState<File | null>(null);
+  const [actionChecklist, setActionChecklist] = useState<ApprovalChecklistItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // RBAC de Segurança no Frontend
@@ -76,6 +90,7 @@ export function ApprovalDashboard() {
     setActionStatus(null);
     setActionComments('');
     setActionFile(null);
+    setActionChecklist([]);
   };
 
   // PATCH 10.2: Ação única com envio multipart (comentários + arquivo comentado)
@@ -87,7 +102,8 @@ export function ApprovalDashboard() {
         id,
         status,
         actionComments.trim() || undefined,
-        actionFile ?? undefined
+        actionFile ?? undefined,
+        buildChecklistPayload(actionChecklist)
       );
       resetPanel();
       // Otimização de UI: Remove do estado local sem forçar um re-render completo do backend
@@ -99,9 +115,25 @@ export function ApprovalDashboard() {
     }
   };
 
-  // Aprovação limpa — ação imediata, sem formulário de comentários/anexo
-  const handleApproveClean = (id: number) => {
-    void runAction(id, 'APROVADO');
+  // Aprovação limpa — ação imediata quando não há checklist; com checklist
+  // abre o painel de decisão para o revisor confirmar cada item antes de assinar.
+  const handleApproveClean = (doc: PendingApproval) => {
+    const checklist = (doc.checklist ?? []).map((item) => ({ ...item }));
+    if (checklist.length > 0) {
+      setActionChecklist(checklist);
+      setActionStatus('APROVADO');
+      return;
+    }
+    void runAction(doc.id, 'APROVADO');
+  };
+
+  const handleTogglePanel = (doc: PendingApproval, isOpen: boolean) => {
+    setOpenId(isOpen ? null : doc.id);
+    setActionStatus(null);
+    setActionComments('');
+    setActionFile(null);
+    setActionChecklist(isOpen ? [] : (doc.checklist ?? []).map((item) => ({ ...item })));
+    setErrorMessage(null);
   };
 
   if (!canView) {
@@ -175,17 +207,29 @@ export function ApprovalDashboard() {
                       <p className="text-sm text-gray-500">
                         Enviado por <span className="font-medium text-gray-700">{doc.solicitante}</span> em {new Date(doc.dataSolicitacao).toLocaleDateString('pt-BR')}
                       </p>
+                      {doc.dueAt && (
+                        <p
+                          className={`text-xs flex items-center gap-1 ${
+                            isApprovalOverdue(doc.dueAt)
+                              ? 'text-red-600 font-medium'
+                              : 'text-gray-500'
+                          }`}
+                        >
+                          <Clock className="w-3 h-3" />
+                          Prazo SLA: {formatDueAt(doc.dueAt)}
+                          {isApprovalOverdue(doc.dueAt) ? ' — Atrasado' : ''}
+                        </p>
+                      )}
+                      {!isOpen && doc.checklist && doc.checklist.length > 0 && (
+                        <div className="mt-2">
+                          <ReviewChecklist items={doc.checklist} />
+                        </div>
+                      )}
                     </div>
 
                     {canAct ? (
                       <button
-                        onClick={() => {
-                          setOpenId(isOpen ? null : doc.id);
-                          setActionStatus(null);
-                          setActionComments('');
-                          setActionFile(null);
-                          setErrorMessage(null);
-                        }}
+                        onClick={() => handleTogglePanel(doc, isOpen)}
                         className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 rounded-lg font-medium transition-colors shadow-sm"
                       >
                         <CheckCircle className="w-4 h-4" />
@@ -203,7 +247,7 @@ export function ApprovalDashboard() {
                       {actionStatus === null ? (
                         <div className="flex items-center gap-2 flex-wrap">
                           <button
-                            onClick={() => handleApproveClean(doc.id)}
+                            onClick={() => handleApproveClean(doc)}
                             disabled={isSubmitting}
                             className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 rounded-lg text-xs font-medium transition-colors"
                           >
@@ -236,11 +280,30 @@ export function ApprovalDashboard() {
                         </div>
                       ) : (
                         <div className="space-y-3">
+                          {actionChecklist.length > 0 && (
+                            <div className="p-2.5 bg-gray-50 border border-gray-200 rounded-lg">
+                              <p className="text-xs font-medium text-gray-600 mb-1.5">
+                                Checklist de revisão
+                              </p>
+                              <ReviewChecklist
+                                items={actionChecklist}
+                                interactive
+                                disabled={isSubmitting}
+                                onToggle={(label, checked) =>
+                                  setActionChecklist((items) =>
+                                    toggleChecklistItem(items, label, checked)
+                                  )
+                                }
+                              />
+                            </div>
+                          )}
                           <div>
                             <label className="text-xs font-medium text-gray-600 block mb-1">
                               {actionStatus === 'REPROVADO'
                                 ? 'Justificativa técnica (obrigatória)'
-                                : 'Comentário técnico (obrigatório)'}
+                                : actionStatus === 'APROVADO'
+                                  ? 'Comentário técnico (opcional)'
+                                  : 'Comentário técnico (obrigatório)'}
                             </label>
                             <textarea
                               value={actionComments}
@@ -252,28 +315,35 @@ export function ApprovalDashboard() {
                             />
                           </div>
 
-                          <div>
-                            <label className="text-xs font-medium text-gray-600 block mb-1">
-                              Arquivo comentado (PDF) <span className="text-gray-400">— opcional</span>
-                            </label>
-                            <input
-                              type="file"
-                              accept=".pdf,.PDF"
-                              onChange={(e) => setActionFile(e.target.files?.[0] ?? null)}
-                              className="block w-full text-xs text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
-                            />
-                            {actionFile && (
-                              <p className="mt-1 text-xs text-gray-500 flex items-center gap-1">
-                                <Paperclip className="w-3 h-3" />
-                                {actionFile.name}
-                              </p>
-                            )}
-                          </div>
+                          {actionStatus !== 'APROVADO' && (
+                            <div>
+                              <label className="text-xs font-medium text-gray-600 block mb-1">
+                                Arquivo comentado (PDF) <span className="text-gray-400">— opcional</span>
+                              </label>
+                              <input
+                                type="file"
+                                accept=".pdf,.PDF"
+                                onChange={(e) => setActionFile(e.target.files?.[0] ?? null)}
+                                className="block w-full text-xs text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
+                              />
+                              {actionFile && (
+                                <p className="mt-1 text-xs text-gray-500 flex items-center gap-1">
+                                  <Paperclip className="w-3 h-3" />
+                                  {actionFile.name}
+                                </p>
+                              )}
+                            </div>
+                          )}
 
                           <div className="flex items-center gap-2">
                             <button
                               onClick={() => runAction(doc.id, actionStatus)}
-                              disabled={isSubmitting || !actionComments.trim()}
+                              disabled={
+                                isSubmitting ||
+                                (actionStatus !== 'APROVADO' && !actionComments.trim()) ||
+                                (actionStatus === 'APROVADO' &&
+                                  !isChecklistComplete(actionChecklist))
+                              }
                               className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60 rounded-lg text-xs font-medium transition-colors"
                             >
                               {isSubmitting ? (

@@ -48,6 +48,20 @@ export const workflowTemplateStageSchema = z
       })
       .nullable()
       .optional(),
+    checklist: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1, 'Cada item do checklist deve ser um texto não vazio.')
+          .max(255, 'Cada item do checklist deve ter no máximo 255 caracteres.')
+      )
+      .max(20, 'O checklist deve ter no máximo 20 itens.')
+      .refine((items) => new Set(items).size === items.length, {
+        message: 'O checklist não pode conter itens duplicados.',
+      })
+      .nullable()
+      .optional(),
   })
   .superRefine((stage, ctx) => {
     const role = stage.requiredRole ?? null;

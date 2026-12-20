@@ -9,8 +9,9 @@ import type {
   DocumentListItem,
   PresignedUrlResult,
   UploadPhase,
+  ApprovalChecklistItem,
 } from '../types/document.types';
-import type { ApprovalStatus } from '../../../types/prisma-types';
+import type { ApprovalStage, ApprovalStatus } from '../../../types/prisma-types';
 
 const getFileType = (file: File): string => file.type || 'application/octet-stream';
 
@@ -177,18 +178,26 @@ export const documentService = {
     approvalId: number,
     status: Exclude<ApprovalStatus, 'PENDENTE'>,
     comments?: string,
-    commentedFile?: File | Blob | null
-  ): Promise<{ message: string }> {
+    commentedFile?: File | Blob | null,
+    checklist?: ApprovalChecklistItem[] | null
+  ): Promise<{ message: string; stage?: ApprovalStage; signatureHash?: string }> {
     const formData = new FormData();
     formData.append('status', status);
     if (comments) {
       formData.append('comments', comments);
     }
+    if (checklist && checklist.length > 0) {
+      formData.append('checklist', JSON.stringify(checklist));
+    }
     if (commentedFile) {
       formData.append('commentedFile', commentedFile);
     }
 
-    const response = await api.post<{ message: string }>(`/approvals/${approvalId}/action`, formData, {
+    const response = await api.post<{
+      message: string;
+      stage?: ApprovalStage;
+      signatureHash?: string;
+    }>(`/approvals/${approvalId}/action`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     return response.data;

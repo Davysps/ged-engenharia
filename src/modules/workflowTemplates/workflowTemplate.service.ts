@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { ApprovalStage, ContractRole } from '@prisma/client';
 import { prisma } from '../../prisma';
+import { checklistFromTemplate } from '../../lib/approvalChecklist';
 import {
   computeDueAt,
   orderStages,
@@ -60,6 +61,7 @@ function toStageCreate(stages: CreateWorkflowTemplateInput['stages']) {
     isOptional: stage.isOptional ?? false,
     slaHours: stage.slaHours ?? null,
     requiredRole: stage.requiredRole ?? null,
+    checklist: (stage.checklist ?? []) as Prisma.InputJsonValue,
   }));
 }
 
@@ -263,22 +265,35 @@ export class WorkflowTemplateService {
       isOptional: true,
       slaHours: true,
       requiredRole: true,
+      checklist: true,
     } as const;
+    type TemplateStageRow = Omit<StageConfig, 'checklist'> & { id: number; checklist: unknown };
     let template = null as { stages: (StageConfig & { id: number })[] } | null;
+    const normalize = (rows: TemplateStageRow[]) =>
+      orderStages(
+        rows.map((row) => ({
+          ...row,
+          checklist: Array.isArray(row.checklist)
+            ? row.checklist.filter((item): item is string => typeof item === 'string')
+            : [],
+        }))
+      );
     if (documentTypeId) {
-      template = await prisma.workflowTemplate.findFirst({
+      const found = await prisma.workflowTemplate.findFirst({
         where: { ...baseWhere, documentTypeId },
         select: { stages: { select } },
       });
+      if (found) template = { stages: normalize(found.stages) };
     }
     if (!template) {
-      template = await prisma.workflowTemplate.findFirst({
+      const found = await prisma.workflowTemplate.findFirst({
         where: { ...baseWhere, documentTypeId: null },
         select: { stages: { select } },
       });
+      if (found) template = { stages: normalize(found.stages) };
     }
     if (!template) return null;
-    return { stages: orderStages(template.stages) };
+    return template;
   }
 
   static async resolveStages(
@@ -302,6 +317,7 @@ export class WorkflowTemplateService {
     templateStageId: number | null;
     requiredRole: ContractRole | null;
     dueAt: Date | null;
+    checklist?: Prisma.InputJsonValue;
   }> {
     const template = await this.resolveTemplate(contractId, documentTypeId);
     if (!template) {
@@ -309,28 +325,38 @@ export class WorkflowTemplateService {
     }
     const initialStage = resolveInitialStage(template.stages);
     const stageRow = template.stages.find((stage) => stage.stage === initialStage);
+    const checklist = checklistFromTemplate(stageRow?.checklist);
     return {
       stage: initialStage,
       templateStageId: stageRow?.id ?? null,
       requiredRole: stageRow?.requiredRole ?? null,
       dueAt: computeDueAt(stageRow?.slaHours, now),
+      ...(checklist.length > 0 ? { checklist: checklist as unknown as Prisma.InputJsonValue } : {}),
     };
   }
 
   /** Próximo carimbo interno após a decisão de um estágio (template-aware). */
   static buildNextInternalStamp(
-    templateStages: (StageConfig & { id: number })[],
+    templateStages: (Omit<StageConfig, 'checklist'> & { id: number; checklist?: unknown })[],
     currentStage: ApprovalStage,
     now: Date = new Date()
-  ): { stage: ApprovalStage; templateStageId: number | null; requiredRole: ContractRole | null; dueAt: Date | null } | null {
-    const next = resolveNextInternalStage(templateStages, currentStage);
+  ): {
+    stage: ApprovalStage;
+    templateStageId: number | null;
+    requiredRole: ContractRole | null;
+    dueAt: Date | null;
+    checklist?: Prisma.InputJsonValue;
+  } | null {
+    const next = resolveNextInternalStage(templateStages as StageConfig[], currentStage);
     if (!next) return null;
     const row = templateStages.find((stage) => stage.stage === next.stage);
+    const checklist = checklistFromTemplate(row?.checklist ?? next.checklist);
     return {
       stage: next.stage,
       templateStageId: row?.id ?? null,
       requiredRole: row?.requiredRole ?? next.requiredRole ?? null,
       dueAt: computeDueAt(row?.slaHours ?? next.slaHours, now),
+      ...(checklist.length > 0 ? { checklist: checklist as unknown as Prisma.InputJsonValue } : {}),
     };
   }
 

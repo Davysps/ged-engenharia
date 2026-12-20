@@ -419,6 +419,7 @@ model WorkflowTemplateStage {
   isOptional   Boolean          @default(false)
   slaHours     Int?
   requiredRole ContractRole?
+  checklist    Json?
   approvalWorkflows ApprovalWorkflow[]
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
@@ -625,6 +626,12 @@ model ApprovalWorkflow {
   requiredRole     ContractRole?
   templateStage    WorkflowTemplateStage? @relation(fields: [templateStageId], references: [id], onDelete: SetNull)
   templateStageId  Int?
+
+  // FASE 4.2: checklist da revisão e assinatura eletrônica do parecer
+  // (hash SHA-256 do parecer + revisor + IP + timestamp; reviewedAt é o timestamp).
+  checklist        Json?
+  signatureHash    String?
+  signerIp         String?
 
   @@index([status])
   @@index([requesterId])

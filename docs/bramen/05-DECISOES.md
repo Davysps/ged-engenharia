@@ -312,6 +312,33 @@
   `WorkflowTemplate` adicionado ao tenant isolation da extensão Prisma; `purgeOrganizationsBySlugPrefix`
   remove GRDs/templates antes do contrato.
 
+## DEC-027 — Checklist de revisão e assinatura eletrônica do parecer (Fase 4.2)
+- **Data:** 2026-12-20
+- **Status:** aceita
+- **Decisão:**
+  1. **Checklist por estágio:** `WorkflowTemplateStage.checklist` guarda até 20 rótulos únicos (1..255
+     caracteres). Ao criar o carimbo (upload, nova revisão, correção interna ou próximo estágio), os
+     rótulos são copiados para `ApprovalWorkflow.checklist` como `{ label, checked: false }`.
+  2. **Decisão:** o revisor envia o estado final do checklist (JSON estruturado ou string JSON via
+     multipart). Itens fora do checklist canônico e payloads malformados retornam `400`; `APROVADO`
+     limpo exige todos os itens marcados; `APROVADO_COM_COMENTARIOS`/`REPROVADO` preservam o estado
+     enviado (itens omitidos mantêm o estado atual). Carimbos legados sem template seguem sem checklist.
+  3. **Assinatura eletrônica:** toda decisão grava `signatureHash` = SHA-256 de um payload JSON canônico
+     (`contractId`, `approvalId`, `revisionId`, `fileHash`, `stage`, `status`, `reviewerId`,
+     `reviewedAt` ISO, `ip`, `comments`, `checklist`), além de `signerIp` e timestamp em `reviewedAt`.
+     O hash é devolvido na resposta e replicado em `AuditLog.details`; qualquer auditor pode recomputá-lo
+     a partir dos dados persistidos (`src/lib/approvalSignature.ts`).
+  4. **Frontend:** `ReviewChecklist` e `SignatureStamp` exibem/coletam checklist e assinatura;
+     `DocumentDetail` consolida comentários e PDFs comentados de todos os carimbos em ordem cronológica;
+     `ApprovalDashboard` exibe prazo SLA/atraso e exige checklist completo antes da aprovação limpa.
+- **Racional:** checklist estruturado evita aprovação sem conferência dos itens exigidos pelo contrato e
+  a assinatura hash-based fornece trilha verificável (revisor + IP + timestamp) sem acoplar ICP-Brasil
+  (backlog pós-MVP), mantendo compatibilidade com carimbos e fluxos legados.
+- **Consequência:** migration `20261220130000_fase4_review_signature` adiciona `ApprovalWorkflow.checklist`,
+  `signatureHash`, `signerIp` e `WorkflowTemplateStage.checklist` (sem novas tabelas; RLS existente cobre
+  as linhas); `GET /approvals` passa a expor `checklist`, `dueAt` e `requiredRole`; helpers puros novos
+  `src/lib/approvalChecklist.ts`, `src/lib/approvalSignature.ts` e `ged-frontend/.../lib/review.ts`.
+
 ---
 
 ## Decisões abertas (resolver antes da fase indicada)
