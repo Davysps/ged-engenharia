@@ -1,5 +1,7 @@
 import { prisma } from '../../prisma';
-import { getMailProvider, generateInvitationToken, type MailMessage } from '../../lib/mail/mailProvider';
+import { generateInvitationToken } from '../../lib/mail/mailProvider';
+import { buildInvitationEmail } from '../../lib/mail/emailTemplates';
+import { EmailOutboxService } from '../../services/emailOutbox.service';
 import type { ClientRole, Prisma, InvitationStatus } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { runWithTenant } from '../../lib/tenantContext';
@@ -148,18 +150,26 @@ export class ClientInvitationService {
 
       const inviteUrl = `${this.getAppUrl()}/convite/${token}`;
 
-      // Tenta enviar e-mail (não bloqueia se falhar)
+      // FASE 4.4: e-mail de convite entra na fila transacional (outbox). O envio
+      // real acontece no processador com retry; a criação do convite não falha.
       let emailSent = false;
       try {
-        const mail = getMailProvider();
-        // NoopMailProvider apenas loga; se for outro provedor, envia de verdade.
-        if (mail.name !== 'noop') {
-          const message = this.buildInvitationMail(client.nome, client.organization.nome, normalizedEmail, inviteUrl);
-          await mail.send(message);
-          emailSent = true;
-        }
+        const content = buildInvitationEmail({
+          clientName: client.nome,
+          organizationName: client.organization.nome,
+          inviteUrl,
+          ttlDays: this.INVITE_TTL_DAYS,
+        });
+        emailSent = await EmailOutboxService.enqueueSafe({
+          to: normalizedEmail,
+          ...content,
+          template: 'client_invitation',
+          organizationId,
+          contractId: null,
+          metadata: { invitationId: invitation.id, clientId },
+        });
       } catch (err) {
-        console.error('[ClientInvitation] Falha ao enviar e-mail de convite:', err);
+        console.error('[ClientInvitation] Falha ao enfileirar e-mail de convite:', err);
         // Não falha a criação do convite; o admin recebe o link na resposta.
       }
 
@@ -172,34 +182,14 @@ export class ClientInvitationService {
     orgName: string,
     email: string,
     inviteUrl: string
-  ): MailMessage {
-    const subject = `Convite para o portal do cliente ${clientName} — ${orgName}`;
-    const text = `Olá,\n\nVocê foi convidado a acessar o portal do cliente "${clientName}" da organização "${orgName}".\n\nClique no link abaixo para aceitar o convite e definir sua senha:\n${inviteUrl}\n\nEste link expira em ${this.INVITE_TTL_DAYS} dias.\n\nSe você não solicitou este convite, pode ignorar este e-mail.\n\n— Equipe ${orgName}`;
-    const html = `
-<!doctype html>
-<html lang="pt-BR">
-  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #1f2937;">
-    <div style="max-width: 600px; margin: 0 auto; padding: 24px;">
-      <h1 style="color: #1e40af;">Convite para o portal do cliente</h1>
-      <p>Olá,</p>
-      <p>Você foi convidado a acessar o portal do cliente <strong>${clientName}</strong> da organização <strong>${orgName}</strong>.</p>
-      <p style="text-align: center; margin: 32px 0;">
-        <a href="${inviteUrl}" style="background: #1e40af; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: 600;">
-          Aceitar convite e definir senha
-        </a>
-      </p>
-      <p style="color: #6b7280; font-size: 14px;">
-        Este link expira em ${this.INVITE_TTL_DAYS} dias.
-      </p>
-      <p style="color: #9ca3af; font-size: 12px; margin-top: 32px;">
-        Se você não solicitou este convite, pode ignorar este e-mail.<br>
-        — Equipe ${orgName}
-      </p>
-    </div>
-  </body>
-</html>
-`;
-    return { to: email, subject, text, html };
+  ): { to: string; subject: string; text: string; html: string } {
+    const content = buildInvitationEmail({
+      clientName,
+      organizationName: orgName,
+      inviteUrl,
+      ttlDays: this.INVITE_TTL_DAYS,
+    });
+    return { to: email, ...content };
   }
 
   /**

@@ -32,3 +32,7 @@ npm-debug.log*
 dist/
 build/
 coverage/
+
+# Python
+__pycache__/
+*.pyc

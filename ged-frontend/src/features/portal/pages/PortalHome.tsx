@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -8,6 +8,8 @@ import {
   FileText,
   Loader2,
   LogOut,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { brand } from '../../../lib/brand';
 import { getApiErrorMessage } from '../../../lib/errors';
@@ -17,14 +19,19 @@ import {
   portalService,
   type PortalClient,
   type PortalDocument,
+  type PortalInboxResult,
 } from '../services/portal.service';
+import { PortalInbox } from '../components/PortalInbox';
+import { usePortalEvents } from '../hooks/usePortalEvents';
 
 export function PortalHome() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
   const [clients, setClients] = useState<PortalClient[]>([]);
+  const [inbox, setInbox] = useState<PortalInboxResult | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isInboxLoading, setIsInboxLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [expandedContractId, setExpandedContractId] = useState<number | null>(null);
@@ -32,25 +39,57 @@ export function PortalHome() {
   const [loadingContractId, setLoadingContractId] = useState<number | null>(null);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
 
+  const loadInbox = useCallback(async () => {
+    try {
+      const data = await portalService.getInbox();
+      setInbox(data);
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Não foi possível carregar a caixa de entrada.'));
+    } finally {
+      setIsInboxLoading(false);
+    }
+  }, []);
+
+  const refreshPortal = useCallback(async () => {
+    await Promise.all([
+      loadInbox(),
+      portalService
+        .listClients()
+        .then((data) => setClients(data))
+        .catch(() => undefined),
+    ]);
+  }, [loadInbox]);
+
   useEffect(() => {
     let active = true;
 
-    portalService
-      .listClients()
-      .then((data) => {
-        if (active) setClients(data);
+    Promise.all([
+      portalService.listClients(),
+      portalService.getInbox(),
+    ])
+      .then(([clientData, inboxData]) => {
+        if (!active) return;
+        setClients(clientData);
+        setInbox(inboxData);
       })
       .catch((err: unknown) => {
         if (active) setError(getApiErrorMessage(err, 'Não foi possível carregar o portal.'));
       })
       .finally(() => {
-        if (active) setIsLoading(false);
+        if (active) {
+          setIsLoading(false);
+          setIsInboxLoading(false);
+        }
       });
 
     return () => {
       active = false;
     };
   }, []);
+
+  const { connected: eventsConnected } = usePortalEvents(() => {
+    void refreshPortal();
+  }, Boolean(user?.isClient));
 
   const handleToggleContract = async (contractId: number) => {
     if (expandedContractId === contractId) {
@@ -94,6 +133,21 @@ export function PortalHome() {
           </div>
 
           <div className="flex items-center gap-4">
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-lg ${
+                eventsConnected
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-gray-100 text-gray-500'
+              }`}
+              title={
+                eventsConnected
+                  ? 'Atualizações em tempo real ativas'
+                  : 'Reconectando atualizações em tempo real'
+              }
+            >
+              {eventsConnected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {eventsConnected ? 'Tempo real ativo' : 'Tempo real reconectando'}
+            </span>
             <div className="text-right hidden sm:block">
               <p className="text-sm font-medium text-gray-800">{user?.nome}</p>
               <p className="text-xs text-gray-500">{user?.email}</p>
@@ -114,6 +168,12 @@ export function PortalHome() {
         <p className="text-gray-500 text-sm mb-8">
           Acompanhe os contratos e as revisões enviadas para sua análise.
         </p>
+
+        <PortalInbox
+          inbox={inbox}
+          isLoading={isInboxLoading}
+          onRefresh={refreshPortal}
+        />
 
         {isLoading && (
           <div className="flex items-center gap-2 text-gray-500">
@@ -240,7 +300,7 @@ export function PortalHome() {
                                         <tr key={document.id} className="hover:bg-white">
                                           <td className="py-3 pr-4">
                                             <Link
-                                              to={`/documentos/${document.id}`}
+                                              to={`/portal/documentos/${document.id}`}
                                               className="font-medium text-gray-800 hover:text-blue-600"
                                             >
                                               {document.codigoDocumento} — {document.titulo}

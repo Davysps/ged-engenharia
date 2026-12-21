@@ -289,6 +289,148 @@
   (campo `convertedFrom` já existe no schema). Testes Vitest/RTL cobrem libs, viewer, comparação, MDR e
   `DocumentList`; `vitest.config.ts` usa `testTimeout`/`hookTimeout` de 15s para suítes RTL pesadas.
 
+## DEC-026 — Templates de workflow configuráveis por contrato/tipo (Fase 4.1)
+- **Data:** 2026-12-20
+- **Status:** aceita
+- **Decisão:**
+  1. **Models:** `WorkflowTemplate` (contractId, documentTypeId opcional, isDefault, isActive) e
+     `WorkflowTemplateStage` (stage, ordem, mode `SEQUENCIAL|PARALELO`, isOptional, slaHours,
+     requiredRole). `ApprovalWorkflow` recebe `dueAt`, `requiredRole` e `templateStageId` (SetNull).
+  2. **Validação:** estágios únicos na ordem canônica `VERIFICACAO → APROVACAO → CLIENTE`, exigindo
+     `VERIFICACAO`; `slaHours` inteiro 1..8760; `requiredRole` fora de `CLIENTE` e restrito ao catálogo
+     por estágio (`VERIFICACAO`: GESTOR/COORDENADOR/ENGENHEIRO/DOC_CONTROL; `APROVACAO`: GESTOR/COORDENADOR).
+  3. **Resolução:** default ativo específico do tipo → default ativo do contrato → padrão embutido de 3
+     estágios. Apenas `isDefault=true` é aplicado automaticamente; um default por escopo (contrato+tipo).
+  4. **Semântica de opcional:** `isOptional=true` é pulado na transição; `CLIENTE` opcional dispensa o
+     carimbo pós-GRD. `CLIENTE` nunca é criado por transição interna — continua disparado pela emissão da GRD.
+  5. **Gatekeeper:** `requiredRole` do carimbo restringe a decisão interna; carimbos legados (sem
+     `templateStageId`) mantêm o comportamento anterior. No estágio `CLIENTE` o vínculo é validado por
+     `ClientMembership` no cliente dono do contrato (portal real), não por `ContractMembership`.
+- **Racional:** permite SLA/papel/etapas opcionais sem quebrar o padrão de 3 estágios nem os fluxos já
+  existentes; a decisão de próximos estágios fica em helpers puros testáveis (`workflowTemplate.lib.ts`).
+- **Consequência:** migration `20261220120000_fase4_workflow_templates` com RLS em template/stage;
+  `WorkflowTemplate` adicionado ao tenant isolation da extensão Prisma; `purgeOrganizationsBySlugPrefix`
+  remove GRDs/templates antes do contrato.
+
+## DEC-027 — Checklist de revisão e assinatura eletrônica do parecer (Fase 4.2)
+- **Data:** 2026-12-20
+- **Status:** aceita
+- **Decisão:**
+  1. **Checklist por estágio:** `WorkflowTemplateStage.checklist` guarda até 20 rótulos únicos (1..255
+     caracteres). Ao criar o carimbo (upload, nova revisão, correção interna ou próximo estágio), os
+     rótulos são copiados para `ApprovalWorkflow.checklist` como `{ label, checked: false }`.
+  2. **Decisão:** o revisor envia o estado final do checklist (JSON estruturado ou string JSON via
+     multipart). Itens fora do checklist canônico e payloads malformados retornam `400`; `APROVADO`
+     limpo exige todos os itens marcados; `APROVADO_COM_COMENTARIOS`/`REPROVADO` preservam o estado
+     enviado (itens omitidos mantêm o estado atual). Carimbos legados sem template seguem sem checklist.
+  3. **Assinatura eletrônica:** toda decisão grava `signatureHash` = SHA-256 de um payload JSON canônico
+     (`contractId`, `approvalId`, `revisionId`, `fileHash`, `stage`, `status`, `reviewerId`,
+     `reviewedAt` ISO, `ip`, `comments`, `checklist`), além de `signerIp` e timestamp em `reviewedAt`.
+     O hash é devolvido na resposta e replicado em `AuditLog.details`; qualquer auditor pode recomputá-lo
+     a partir dos dados persistidos (`src/lib/approvalSignature.ts`).
+  4. **Frontend:** `ReviewChecklist` e `SignatureStamp` exibem/coletam checklist e assinatura;
+     `DocumentDetail` consolida comentários e PDFs comentados de todos os carimbos em ordem cronológica;
+     `ApprovalDashboard` exibe prazo SLA/atraso e exige checklist completo antes da aprovação limpa.
+- **Racional:** checklist estruturado evita aprovação sem conferência dos itens exigidos pelo contrato e
+  a assinatura hash-based fornece trilha verificável (revisor + IP + timestamp) sem acoplar ICP-Brasil
+  (backlog pós-MVP), mantendo compatibilidade com carimbos e fluxos legados.
+- **Consequência:** migration `20261220130000_fase4_review_signature` adiciona `ApprovalWorkflow.checklist`,
+  `signatureHash`, `signerIp` e `WorkflowTemplateStage.checklist` (sem novas tabelas; RLS existente cobre
+  as linhas); `GET /approvals` passa a expor `checklist`, `dueAt` e `requiredRole`; helpers puros novos
+  `src/lib/approvalChecklist.ts`, `src/lib/approvalSignature.ts` e `ged-frontend/.../lib/review.ts`.
+
+## DEC-028 — GRD 2.0: snapshot imutável, múltiplos destinatários e acknowledgment público (Fase 4.3)
+- **Data:** 2026-12-20
+- **Status:** aceita
+- **Decisão:**
+  1. **Destinatários e distribuição:** `TransmittalRecipient` (nome, e-mail/organização opcionais,
+     tipo `INTERNO`/`EXTERNO`, status `PENDENTE`/`CONFIRMADO`/`EXPIRADO`/`REVOGADO`, token apenas como
+     hash SHA-256, expiração, visualização/acknowledgment com nome, observação e IP) e
+     `TransmittalDistributionLog` (ações `CREATED`, `VIEWED`, `ACKNOWLEDGED`, `EXPIRED`, `SUPERSEDED`,
+     `WORKER_COMPLETED`, `WORKER_FAILED`). Payload legado com `destinatario` único continua aceito.
+  2. **Snapshot imutável:** na emissão cada `TransmittalItem` copia os metadados da revisão/documento
+     (`codigoDocumento`, `titulo`, `disciplina`, `versionLabel`, `filePath`, `fileHash`, `format`,
+     `informationState`, `suitabilityCode`, `originalFileName`, `pageCount`, `snapshotAt`) e a GRD grava
+     `snapshotHash` SHA-256 de um payload JSON canônico. `supersededRevisions` registra o par
+     revisão nova → substituída e `supersedesTransmittalId` encadeia GRDs (log `SUPERSEDED`).
+  3. **Acknowledgment por link sem login:** token opaco aleatório devolvido só na criação; banco guarda
+     SHA-256. TTL padrão de 30 dias (`GRD_ACK_TTL_DAYS`, 1..365) ou `acknowledgmentDueAt` futuro.
+     `GET /public/transmittals/ack/:token` valida, registra `VIEWED` uma única vez, marca `EXPIRADO` +
+     log `EXPIRED` e responde 404/410; `POST` idem com confirmação (nome obrigatório, observação
+     opcional, IP, log `ACKNOWLEDGED`), replay devolve 409 com o acknowledgment original.
+  4. **Worker e fila:** `POST` enfileira opcionalmente na fila SQS `AWS_SQS_TRANSMITTAL_QUEUE_URL`
+     (ausência apenas emite warning); `ged-worker-python/transmittal_worker.py` gera capa PDF + ZIP
+     determinístico com `manifest.json`, publica em S3 e notifica
+     `PATCH /webhooks/transmittals/:id/complete` (logs de conclusão/falha).
+  5. **Isolamento:** `TransmittalRecipient` e `TransmittalDistributionLog` recebem RLS herdada do
+     `Transmittal` pai (`EXISTS`); rotas públicas resolvem o escopo exclusivamente pelo hash do token
+     via `adminBootstrap` estreito antes de operar sob `runWithTenant`.
+- **Racional:** snapshot imutável garante que a GRD emitida reflita exatamente o que foi distribuído,
+  mesmo após correções/revisões posteriores; acknowledgment por token sem login elimina atrito para
+  clientes externos mantendo trilha auditável (token hash, IP, timestamp) e isolamento multi-tenant.
+- **Consequência:** migration `20261220140000_fase4_grd_v2` com DDL + RLS para as duas tabelas novas;
+  `xlsx` não envolvido; worker Python passa a depender de `reportlab`/`boto3`/`requests` para a GRD;
+  frontend ganha rota pública `/grd/confirmar/:token` e componentes `RecipientEditor`,
+  `AcknowledgmentLinksPanel`, `GrdDetailPanel` e `lib/grd.ts`.
+
+## DEC-029 — Portal do cliente, notificações transacionais, SSE e webhooks de saída (Fase 4.4)
+- **Data:** 2026-12-21
+- **Status:** aceita
+- **Decisão:**
+  1. **Portal do cliente:** `GET /portal/inbox` agrega pendências de análise (`CLIENT_APPROVAL`,
+     somente carimbos `CLIENTE`/`PENDENTE`) e de ciência de GRD (`GRD_ACKNOWLEDGMENT`, destinatário
+     com e-mail do ator), com resumo e flags `canDecide`/`canAcknowledge` (`false` para
+     `CLIENT_VIEWER`), sem jamais expor carimbos `VERIFICACAO`/`APROVACAO`. `GET
+     /portal/documents/:documentId` delega ao `DocumentService` com `{ isClient: true }`
+     (sanitização canônica). `POST /portal/approvals/:id/action` exige `ClientMembership` com
+     `CLIENT_ADMIN`/`CLIENT_REVIEWER`, carimbo `CLIENTE` pendente e delega à máquina de estados
+     canônica de aprovações. `POST /portal/inbox/grd/:recipientId/acknowledge` valida membership,
+     papel de decisão e e-mail do destinatário, trata expiração/revogação/idempotência, grava log
+     `ACKNOWLEDGED` + auditoria `ACKNOWLEDGE_GRD` e publica webhook/SSE.
+  2. **E-mail transacional via outbox:** `EmailOutbox` (`PENDENTE`/`ENVIANDO`/`ENVIADO`/`FALHA`)
+     recebe enfileiramento no contexto de tenant (`enqueueSafe` best-effort); o processador usa
+     `adminPrisma` com claim atômico `PENDENTE → ENVIANDO`, backoff exponencial
+     (`EMAIL_OUTBOX_RETRY_BASE_MS`, teto 24 h) e DLQ lógica `FALHA` após
+     `EMAIL_OUTBOX_MAX_ATTEMPTS`. Provedores atrás de `MailProvider`: AWS SES (padrão),
+     `ResendMailProvider` (fallback, `RESEND_API_KEY`/`RESEND_FROM_ADDRESS`/`RESEND_API_URL`) e
+     `NoopMailProvider` em dev/testes (nenhum e-mail real em teste). Templates com escape HTML para
+     convite, acknowledgment/pendência de GRD e decisão do cliente. `EmailOutbox` fica fora do
+     isolamento automático da extensão Prisma (tem `organizationId`/`contractId` opcionais) e é
+     protegido por RLS.
+  3. **SSE:** `SseHub` em memória assina cada conexão de `GET /portal/events` com os `contractIds`
+     derivados das `ClientMembership` do ator; publica `ready`, `inbox.updated` e heartbeat
+     (`SSE_HEARTBEAT_MS`, padrão 25 s). O frontend usa `fetch` com header `Authorization` (EventSource
+     nativo não permite headers customizados), parser incremental de SSE e reconexão exponencial.
+     Limitação conhecida: hub em memória não cruza múltiplas instâncias da API (evoluir para
+     pub/sub Redis quando houver escala horizontal).
+  4. **Webhooks de saída:** `OutboundWebhook` e `WebhookDelivery` (tenant-scoped, RLS + extensão
+     Prisma) com eventos `grd.emitted`, `grd.acknowledged`, `approval.decided` e wildcard `*`; CRUD
+     restrito a `GESTOR`/`COORDENADOR`, segredo devolvido apenas na criação/rotação. Assinatura
+     `sha256=<hex>` = HMAC-SHA256 sobre `${timestamp}.${nonce}.${body}` com headers
+     `x-bramen-event`, `x-bramen-delivery`, `x-bramen-timestamp`, `x-bramen-nonce` e
+     `x-bramen-signature`; `WebhookReplayGuard` rejeita nonce reutilizado; validação de URL bloqueia
+     esquemas não HTTP(S) e redes privadas em produção (exceto `WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`).
+     Entrega com timeout (`WEBHOOK_TIMEOUT_MS`), retry exponencial (`WEBHOOK_RETRY_BASE_MS`), DLQ
+     lógica `DESCARTADO` após `WEBHOOK_MAX_ATTEMPTS` e retry manual que recoloca em `PENDENTE`.
+     Dispatch inline desligado em `NODE_ENV=test`; jobs internos
+     `POST /internal/email-outbox/process` e `POST /internal/webhooks/process` exigem
+     `x-internal-secret` (`GED_INTERNAL_SECRET`).
+  5. **Isolamento e migration:** `OutboundWebhook` e `WebhookDelivery` entram em
+     `TENANT_SCOPED_MODELS`; `TransmittalRecipient`/logs continuam com RLS herdada do `Transmittal`;
+     `EmailOutbox` tem RLS por `organization_id`/`contract_id`; migration
+     `20261221120000_fase4_portal_notifications_webhooks` contém DDL + políticas.
+- **Racional:** separar envio externo do fluxo transacional evita perda de notificações e bloqueio
+  por falha de provedor; SSE dá atualização em tempo real sem polling agressivo; assinatura
+  HMAC com timestamp + nonce e guarda de replay permite ao receptor comprovar autenticidade e
+  bloquear reenvio; o portal reutiliza a máquina de estados e a sanitização existentes, garantindo
+  vazamento zero de carimbos internos e isolamento multi-tenant.
+- **Consequência:** novas envs `EMAIL_OUTBOX_MAX_ATTEMPTS`, `EMAIL_OUTBOX_RETRY_BASE_MS`,
+  `RESEND_API_KEY`/`RESEND_FROM_ADDRESS`/`RESEND_API_URL`, `SSE_HEARTBEAT_MS`,
+  `WEBHOOK_MAX_ATTEMPTS`, `WEBHOOK_RETRY_BASE_MS`, `WEBHOOK_TIMEOUT_MS`, `WEBHOOK_DISPATCH_INLINE`,
+  `WEBHOOK_ALLOW_PRIVATE_NETWORKS` e `GED_INTERNAL_SECRET` (já usado pelos callbacks); frontend ganha
+  rota `/portal/documentos/:documentId` e componentes `PortalInbox`/`usePortalEvents`; testes backend
+  37 arquivos / 316 testes, frontend 27 arquivos / 174 testes.
+
 ---
 
 ## Decisões abertas (resolver antes da fase indicada)

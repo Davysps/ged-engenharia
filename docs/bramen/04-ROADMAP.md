@@ -1,6 +1,6 @@
 # Bramen Docs — Roadmap por Fases
 
-> **Documento vivo.** Última atualização: 2026-12-19.
+> **Documento vivo.** Última atualização: 2026-12-21.
 > Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
 > Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
 
@@ -25,7 +25,7 @@
 | 1 | Núcleo multi-tenant da consultoria | **Concluída** | `feat/fase-1-nucleo-multi-tenant` (mergeada) |
 | 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
-| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | Não iniciada | — |
+| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Etapas 4.1–4.4 concluídas** (aguardando OK para merge) | `feat/fase-4-workflow-grd` |
 | 5 | Inteligência Bramen (IA) | Não iniciada | — |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
 | 7 | Analytics e Planejamento | Não iniciada | — |
@@ -230,8 +230,59 @@ testes unitários e RTL de libs, viewer, comparação, MDR e lista; `tsc -b`, li
 frontend (24 arquivos / 137 testes) verdes; cobertura dos arquivos 3.6: 91,06% statements e 94,28% linhas.
 
 **Status da Fase 3:** implementação concluída na branch `feat/fase-3-document-control`
-(etapas 3.1–3.6) e **mergeada na `main` em 2026-12-20** (`c09248d`). A próxima fase é a
-Fase 4 — Workflow configurável, GRD 2.0, assinatura e notificações.
+(etapas 3.1–3.6) e **mergeada na `main` em 2026-12-20** (`c09248d`).
+
+**Fase 4 — em andamento na branch `feat/fase-4-workflow-grd`.**
+Etapa 4.1 concluída: templates de workflow configuráveis por contrato/tipo (`WorkflowTemplate` +
+`WorkflowTemplateStage`, migration `20261220120000_fase4_workflow_templates` com RLS); API
+`/workflow-templates?contractId=X` (CRUD com RBAC e isolamento de tenant); estágios validados na ordem
+canônica com papel exigido, SLA (horas), modo paralelo e estágio opcional; upload/correção interna
+herdam `templateStageId`/`requiredRole`/`dueAt`; máquina de estados pula opcionais, respeita o papel do
+template e a GRD só cria carimbo `CLIENTE` quando o estágio é obrigatório; gatekeeper `CLIENTE` valida
+`ClientMembership`; suíte backend 25 arquivos / 240 testes verdes; cobertura 4.1: 90,6% statements e
+93,64% linhas.
+
+Etapa 4.2 concluída: tela de revisão com checklist por estágio (`WorkflowTemplateStage.checklist` e
+`ApprovalWorkflow.checklist`), comentários consolidados por revisão, download do PDF comentado e
+assinatura eletrônica do parecer (`signatureHash` SHA-256 canônico + `signerIp` + revisor + timestamp
+em `ApprovalWorkflow`, migration `20261220130000_fase4_review_signature`); backend valida o checklist
+na decisão (itens desconhecidos/malformados → 400; aprovação limpa exige todos os itens marcados;
+ressalvas/reprovação preservam o estado enviado), grava o hash da assinatura na auditoria e mantém o
+fluxo legado sem template; `GET /approvals` expõe checklist, prazo SLA e papel exigido; frontend
+(`ApprovalDashboard`, `DocumentDetail`, `ReviewChecklist`, `SignatureStamp`, `lib/review.ts`) permite
+marcar o checklist, exibe prazo/atraso, consolida comentários/anexos e mostra hash + revisor + IP +
+timestamp; testes unitários e de integração (incluindo cross-tenant) verdes; suíte backend 27 arquivos
+/ 252 testes e frontend 25 arquivos / 148 testes; cobertura 4.2: 100% linhas nos helpers
+`approvalChecklist`/`approvalSignature` e em `review.ts`/`ReviewChecklist`.
+
+Etapa 4.3 concluída (GRD 2.0, DEC-028): múltiplos destinatários internos/externos e substituição de
+revisões/GRD (`TransmittalRecipient`, `TransmittalDistributionLog`, snapshot imutável em
+`TransmittalItem` + `snapshotHash`, migration `20261220140000_fase4_grd_v2` com RLS herdada do
+`Transmittal`); acknowledgment público por link de uso único sem login (`/public/transmittals/ack/:token`,
+token persistido só como SHA-256, TTL padrão 30 dias, preview/confirmação/replay/expiração/revogação e
+log de distribuição); worker Python `transmittal_worker.py` gera capa PDF (reportlab) + ZIP determinístico
+com manifest e notifica o webhook de conclusão; fila SQS opcional (`AWS_SQS_TRANSMITTAL_QUEUE_URL`);
+frontend com editor de destinatários, links de acknowledgment, detalhe com snapshot/log e página pública
+`/grd/confirmar/:token`; testes backend 29 arquivos / 263 testes, frontend 26 arquivos / 161 testes e
+worker 9 testes verdes; cobertura 4.3 backend: 88,52% statements e 88,73% linhas.
+
+Etapa 4.4 concluída (Portal do cliente, notificações e webhooks, DEC-029): caixa de entrada do portal
+(`GET /portal/inbox`) com pendências `CLIENT_APPROVAL` e `GRD_ACKNOWLEDGMENT`, revisão de documento
+sanitizada (`GET /portal/documents/:documentId`), decisão do cliente com RBAC `CLIENT_ADMIN`/
+`CLIENT_REVIEWER` e somente leitura para `CLIENT_VIEWER` (`POST /portal/approvals/:id/action`), ciência
+de GRD pelo portal (`POST /portal/inbox/grd/:recipientId/acknowledge` com validação de vínculo/e-mail,
+expiração/revogação, log, auditoria, webhook e SSE); e-mail transacional via outbox (`EmailOutbox` com
+retry exponencial e DLQ lógica, provedores SES/Resend/Noop e templates escapados) integrado a convites,
+emissão de GRD e decisões; SSE autenticado (`GET /portal/events`, `SseHub` por contratos do cliente,
+heartbeat e reconexão no frontend); webhooks de saída (`OutboundWebhook`/`WebhookDelivery`, HMAC-SHA256
+com timestamp + nonce, anti-replay, bloqueio SSRF, retry/backoff/DLQ e retry manual) e jobs internos
+protegidos por segredo; migration `20261221120000_fase4_portal_notifications_webhooks` (DDL + RLS);
+frontend com `PortalInbox`, `PortalHome` em tempo real e `PortalDocumentPage` (`/portal/documentos/:id`);
+testes backend 37 arquivos / 316 testes, frontend 27 arquivos / 174 testes e worker 9 testes verdes;
+cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (novos: 100% `sseHub` e
+`emailTemplates`, 95,9% `webhook.controller`, 93,8% `webhookSignature`, 91,3% `mailProvider`, 91,0%
+`webhook.service`, 86,3% `webhookUrl`; portal: 97,5% `portal.controller` e 93,1% `portal.service`).
+Aguardando OK do usuário para merge da Fase 4 na `main`.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

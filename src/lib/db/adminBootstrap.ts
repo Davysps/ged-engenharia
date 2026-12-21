@@ -14,6 +14,10 @@ export interface ContractScope {
   organizationId: number;
 }
 
+export interface ContractClientScope extends ContractScope {
+  clientId: number;
+}
+
 export interface DocumentScope extends ContractScope {
   documentId: number;
   clientId: number;
@@ -32,6 +36,52 @@ export async function resolveContractScope(contractId: number): Promise<Contract
   });
   if (!contract) return null;
   return { contractId: contract.id, organizationId: contract.client.organizationId };
+}
+
+export async function resolveContractClientScope(
+  contractId: number
+): Promise<ContractClientScope | null> {
+  if (!Number.isInteger(contractId) || contractId <= 0) return null;
+  const contract = await adminPrisma.contract.findUnique({
+    where: { id: contractId },
+    select: { id: true, clientId: true, client: { select: { organizationId: true } } },
+  });
+  if (!contract) return null;
+  return {
+    contractId: contract.id,
+    clientId: contract.clientId,
+    organizationId: contract.client.organizationId,
+  };
+}
+
+export async function resolveApprovalClientScope(
+  approvalId: number
+): Promise<ContractClientScope | null> {
+  if (!Number.isInteger(approvalId) || approvalId <= 0) return null;
+  const workflow = await adminPrisma.approvalWorkflow.findUnique({
+    where: { id: approvalId },
+    select: {
+      revision: {
+        select: {
+          document: {
+            select: {
+              contractId: true,
+              contract: {
+                select: { clientId: true, client: { select: { organizationId: true } } },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (!workflow) return null;
+  const contract = workflow.revision.document.contract;
+  return {
+    contractId: workflow.revision.document.contractId,
+    clientId: contract.clientId,
+    organizationId: contract.client.organizationId,
+  };
 }
 
 export async function resolveDocumentScope(documentId: number): Promise<DocumentScope | null> {
@@ -97,6 +147,65 @@ export async function resolveTransmittalScope(transmittalId: number): Promise<Co
   return {
     contractId: transmittal.contractId,
     organizationId: transmittal.contract.client.organizationId,
+  };
+}
+
+export interface TransmittalRecipientScope extends ContractScope {
+  transmittalId: number;
+  recipientId: number;
+}
+
+/** Resolve o escopo de tenant de um link público de acknowledgment de GRD. */
+export async function resolveTransmittalRecipientScope(
+  tokenHash: string
+): Promise<TransmittalRecipientScope | null> {
+  if (!tokenHash) return null;
+  const recipient = await adminPrisma.transmittalRecipient.findUnique({
+    where: { tokenHash },
+    select: {
+      id: true,
+      transmittalId: true,
+      transmittal: {
+        select: {
+          contractId: true,
+          contract: { select: { client: { select: { organizationId: true } } } },
+        },
+      },
+    },
+  });
+  if (!recipient) return null;
+  return {
+    recipientId: recipient.id,
+    transmittalId: recipient.transmittalId,
+    contractId: recipient.transmittal.contractId,
+    organizationId: recipient.transmittal.contract.client.organizationId,
+  };
+}
+
+/** Resolve o escopo de tenant de um destinatário de GRD acessado pelo portal (id interno). */
+export async function resolveTransmittalRecipientScopeById(
+  recipientId: number
+): Promise<TransmittalRecipientScope | null> {
+  if (!Number.isInteger(recipientId) || recipientId <= 0) return null;
+  const recipient = await adminPrisma.transmittalRecipient.findUnique({
+    where: { id: recipientId },
+    select: {
+      id: true,
+      transmittalId: true,
+      transmittal: {
+        select: {
+          contractId: true,
+          contract: { select: { clientId: true, client: { select: { organizationId: true } } } },
+        },
+      },
+    },
+  });
+  if (!recipient) return null;
+  return {
+    recipientId: recipient.id,
+    transmittalId: recipient.transmittalId,
+    contractId: recipient.transmittal.contractId,
+    organizationId: recipient.transmittal.contract.client.organizationId,
   };
 }
 

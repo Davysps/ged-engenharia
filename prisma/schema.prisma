@@ -91,6 +91,19 @@ enum TransmittalStatus {
   ERRO // Falha no processamento pelo worker
 }
 
+// FASE 4.3 - GRD 2.0: múltiplos destinatários e acknowledgment por link
+enum TransmittalRecipientType {
+  INTERNO
+  EXTERNO
+}
+
+enum TransmittalRecipientStatus {
+  PENDENTE
+  CONFIRMADO
+  EXPIRADO
+  REVOGADO
+}
+
 // NOVO: ÉPICO 5 - Controlo de estado do OCR
 enum DocumentOcrStatus {
   PENDING
@@ -128,6 +141,24 @@ enum SuitabilityCode {
   S7
 }
 
+// FASE 4.4 — fila transacional de e-mails (outbox)
+enum EmailOutboxStatus {
+  PENDENTE
+  ENVIANDO
+  ENVIADO
+  FALHA
+  CANCELADO
+}
+
+// FASE 4.4 — entregas de webhooks de saída (retry/DLQ)
+enum WebhookDeliveryStatus {
+  PENDENTE
+  ENVIANDO
+  ENTREGUE
+  FALHA
+  DESCARTADO
+}
+
 // --- MODELS ---
 
 // ADR-009: Organização Assinante (Raiz do Tenant SaaS)
@@ -144,6 +175,7 @@ model Organization {
   memberships  OrganizationMembership[]
   invitations  OrganizationInvitation[]
   clients      Client[]
+  emailOutbox  EmailOutbox[]
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
 }
@@ -303,6 +335,9 @@ model Contract {
   disciplines ContractDiscipline[]
   documentTypes DocumentType[]
 
+  // FASE 4.1: Templates de workflow configuráveis por contrato/tipo
+  workflowTemplates WorkflowTemplate[]
+
   // Relação Épico 4
   transmittals Transmittal[]
 
@@ -311,6 +346,11 @@ model Contract {
 
   // Relação Épico 12: Trilha de Auditoria
   auditLogs AuditLog[]
+
+  // FASE 4.4: fila de e-mails e webhooks de saída
+  emailOutbox       EmailOutbox[]
+  webhooks          OutboundWebhook[]
+  webhookDeliveries WebhookDelivery[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -351,6 +391,7 @@ model DocumentType {
 
   fields            DocumentTypeField[]
   documents         Document[]
+  workflowTemplates WorkflowTemplate[]
 
   @@unique([contractId, codigo])
   @@index([contractId])
@@ -370,6 +411,58 @@ model DocumentTypeField {
   updatedAt       DateTime @updatedAt
 
   @@index([documentTypeId])
+}
+
+/// FASE 4.1 — Template de workflow configurável por contrato e,
+/// opcionalmente, por tipo de documento. Mantém o padrão de 3 estágios
+/// (VERIFICACAO → APROVACAO → CLIENTE) e permite configurar papel exigido,
+/// SLA por estágio, modo paralelo e estágios opcionais.
+model WorkflowTemplate {
+  id             Int          @id @default(autoincrement())
+  contract       Contract     @relation(fields: [contractId], references: [id])
+  contractId     Int
+  documentType   DocumentType? @relation(fields: [documentTypeId], references: [id], onDelete: SetNull)
+  documentTypeId Int?
+  nome           String
+  descricao      String?
+  isDefault      Boolean      @default(false)
+  isActive       Boolean      @default(true)
+  createdBy      User         @relation("UserCreatedWorkflowTemplates", fields: [createdById], references: [id])
+  createdById    Int
+  stages         WorkflowTemplateStage[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([contractId, nome])
+  @@index([contractId])
+  @@index([documentTypeId])
+}
+
+enum WorkflowStageMode {
+  SEQUENCIAL
+  PARALELO
+}
+
+/// Estágio de um template. A ordem canônica é sempre
+/// VERIFICACAO (1) → APROVACAO (2) → CLIENTE (3); estágios intermediários
+/// podem ser marcados como opcionais.
+model WorkflowTemplateStage {
+  id           Int              @id @default(autoincrement())
+  template     WorkflowTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  templateId   Int
+  stage        ApprovalStage
+  ordem        Int
+  mode         WorkflowStageMode @default(SEQUENCIAL)
+  isOptional   Boolean          @default(false)
+  slaHours     Int?
+  requiredRole ContractRole?
+  checklist    Json?
+  approvalWorkflows ApprovalWorkflow[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@unique([templateId, stage])
+  @@index([templateId])
 }
 
 model User {
@@ -396,6 +489,9 @@ model User {
   // Relação Épico 4
   createdTransmittals Transmittal[] @relation("UserCreatedTransmittals")
 
+  // FASE 4.3: logs de distribuição/acknowledgment de GRD
+  transmittalDistributionLogs TransmittalDistributionLog[] @relation("UserTransmittalLogs")
+
   // Relação Épico 9: Apontamento de Horas (Timesheet)
   timeLogs TimeLog[]
 
@@ -408,6 +504,12 @@ model User {
 
   // FASE 3 — Check-in/Check-out de revisões
   checkedOutRevisions Revision[] @relation("CheckedOutRevisions")
+
+  // FASE 4.1: Templates de workflow criados pelo usuário
+  createdWorkflowTemplates WorkflowTemplate[] @relation("UserCreatedWorkflowTemplates")
+
+  // FASE 4.4: webhooks de saída criados pelo usuário
+  createdWebhooks OutboundWebhook[] @relation("UserCreatedWebhooks")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -538,6 +640,8 @@ model Revision {
 
   // Relação Épico 4
   transmittalItems TransmittalItem[]
+  // FASE 4.3: itens de GRD que declaram esta revisão como substituída
+  supersededByTransmittalItems TransmittalItem[] @relation("SupersededRevision")
 }
 
 model ApprovalWorkflow {
@@ -560,9 +664,24 @@ model ApprovalWorkflow {
   requestedAt DateTime       @default(now())
   reviewedAt  DateTime?
 
+  // FASE 4.1: SLA/papel herdados do template de workflow (quando houver).
+  // `dueAt` é calculado a partir do SLA do estágio; `requiredRole` restringe
+  // quem pode decidir o carimbo; `templateStageId` preserva a origem.
+  dueAt            DateTime?
+  requiredRole     ContractRole?
+  templateStage    WorkflowTemplateStage? @relation(fields: [templateStageId], references: [id], onDelete: SetNull)
+  templateStageId  Int?
+
+  // FASE 4.2: checklist da revisão e assinatura eletrônica do parecer
+  // (hash SHA-256 do parecer + revisor + IP + timestamp; reviewedAt é o timestamp).
+  checklist        Json?
+  signatureHash    String?
+  signerIp         String?
+
   @@index([status])
   @@index([requesterId])
   @@index([revisionId])
+  @@index([templateStageId])
 }
 
 model Transmittal {
@@ -571,7 +690,7 @@ model Transmittal {
   contractId Int
   codigo     String
 
-  destinatario String? @db.VarChar(100) // Para quem vai a GRD
+  destinatario String? @db.VarChar(100) // Legado: Para quem vai a GRD (1 destinatário)
   proposito    String  @default("PARA_CONHECIMENTO") // Motivo da Emissão
 
   assunto  String
@@ -582,16 +701,27 @@ model Transmittal {
   zipUrl     String?
   pdfCapaUrl String?
 
+  // FASE 4.3: snapshot imutável do lote (hash canônico dos itens), prazo de
+  // acknowledgment e relação de substituição entre GRDs.
+  snapshotHash            String?
+  acknowledgmentDueAt     DateTime?
+  supersedesTransmittalId Int?
+  supersedesTransmittal   Transmittal?  @relation("TransmittalSupersedes", fields: [supersedesTransmittalId], references: [id], onDelete: SetNull)
+  supersededByTransmittals Transmittal[] @relation("TransmittalSupersedes")
+
   createdBy   User @relation("UserCreatedTransmittals", fields: [createdById], references: [id])
   createdById Int
 
   items TransmittalItem[]
+  destinatarios TransmittalRecipient[]
+  distributionLogs TransmittalDistributionLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([contractId, codigo])
   @@index([status])
+  @@index([supersedesTransmittalId])
 }
 
 model TransmittalItem {
@@ -602,7 +732,82 @@ model TransmittalItem {
   revision   Revision @relation(fields: [revisionId], references: [id])
   revisionId Int
 
+  // FASE 4.3: revisão anterior substituída por este item (opcional).
+  supersededRevision   Revision? @relation("SupersededRevision", fields: [supersededRevisionId], references: [id], onDelete: SetNull)
+  supersededRevisionId Int?
+
+  // FASE 4.3: snapshot imutável da revisão/documento no momento da emissão.
+  // Colunas nullable para compatibilidade com GRDs legadas; novas GRDs sempre
+  // preenchem todos os campos a partir da revisão aprovada.
+  codigoDocumento  String?
+  titulo           String?
+  disciplina       String?
+  versionLabel     String?
+  filePath         String?
+  fileHash         String?
+  format           DocumentFormat?
+  informationState InformationState?
+  suitabilityCode  SuitabilityCode?
+  originalFileName String?
+  pageCount        Int?
+  snapshotAt       DateTime?
+
   @@unique([transmittalId, revisionId])
+  @@index([supersededRevisionId])
+}
+
+// FASE 4.3: destinatários de uma GRD (internos/externos) e acknowledgment
+// por link sem login. O token em si nunca é armazenado — apenas o SHA-256.
+model TransmittalRecipient {
+  id            Int         @id @default(autoincrement())
+  transmittal   Transmittal @relation(fields: [transmittalId], references: [id], onDelete: Cascade)
+  transmittalId Int
+
+  nome       String  @db.VarChar(150)
+  email      String? @db.VarChar(200)
+  organizacao String? @db.VarChar(150)
+  tipo       TransmittalRecipientType @default(EXTERNO)
+
+  status          TransmittalRecipientStatus @default(PENDENTE)
+  tokenHash       String?  @unique
+  tokenExpiresAt  DateTime?
+  viewedAt        DateTime?
+  acknowledgedAt  DateTime?
+  acknowledgmentName String? @db.VarChar(150)
+  acknowledgmentIp   String? @db.VarChar(64)
+  acknowledgmentNote String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  distributionLogs TransmittalDistributionLog[]
+
+  @@index([transmittalId])
+  @@index([status])
+}
+
+// FASE 4.3: log imutável de distribuição (criação, visualização,
+// acknowledgment, processamento do worker, substituição).
+model TransmittalDistributionLog {
+  id            Int         @id @default(autoincrement())
+  transmittal   Transmittal @relation(fields: [transmittalId], references: [id], onDelete: Cascade)
+  transmittalId Int
+
+  recipient   TransmittalRecipient? @relation(fields: [recipientId], references: [id], onDelete: SetNull)
+  recipientId Int?
+
+  action    String
+  details   Json?
+  ipAddress String? @db.VarChar(64)
+
+  user   User? @relation("UserTransmittalLogs", fields: [userId], references: [id], onDelete: SetNull)
+  userId Int?
+
+  createdAt DateTime @default(now())
+
+  @@index([transmittalId])
+  @@index([recipientId])
+  @@index([action])
 }
 
 // ÉPICO 7: Módulo de Planejamento e Coordenação — Pacotes de Trabalho
@@ -683,4 +888,95 @@ model DocumentLink {
   @@unique([sourceDocId, targetDocId])
   @@index([sourceDocId])
   @@index([targetDocId])
+}
+
+// FASE 4.4: fila transacional de e-mails (outbox). O envio real é feito por
+// um processador (worker/rota interna) que consome os itens PENDENTE com
+// retry e backoff; falhas permanecem em FALHA (DLQ) para inspeção/reenvio.
+model EmailOutbox {
+  id             Int               @id @default(autoincrement())
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  organizationId Int?
+  contract       Contract?         @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  contractId     Int?
+
+  toEmail   String @db.VarChar(320)
+  subject   String
+  textBody  String @db.Text
+  htmlBody  String @db.Text
+  template  String @db.VarChar(80)
+
+  status        EmailOutboxStatus @default(PENDENTE)
+  attempts      Int               @default(0)
+  maxAttempts   Int               @default(5)
+  lastError     String?           @db.Text
+  nextAttemptAt DateTime          @default(now())
+  sentAt        DateTime?
+  provider      String?           @db.VarChar(40)
+  metadata      Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@index([contractId])
+  @@index([organizationId])
+  @@index([template])
+}
+
+// FASE 4.4: webhook de saída configurado por contrato. O segredo é usado para
+// assinar HMAC-SHA256 (timestamp + nonce + corpo) e nunca é devolvido em leitura.
+model OutboundWebhook {
+  id          Int      @id @default(autoincrement())
+  contract    Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId  Int
+  nome        String   @db.VarChar(150)
+  url         String   @db.VarChar(1000)
+  secret      String   @db.VarChar(128)
+  events      String[]
+  description String?  @db.Text
+  isActive    Boolean  @default(true)
+
+  createdBy   User @relation("UserCreatedWebhooks", fields: [createdById], references: [id], onDelete: Restrict)
+  createdById Int
+
+  rotatedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  deliveries WebhookDelivery[]
+
+  @@index([contractId])
+  @@index([contractId, isActive])
+}
+
+// FASE 4.4: entrega de um evento de webhook com tentativas, backoff e DLQ.
+model WebhookDelivery {
+  id         Int             @id @default(autoincrement())
+  webhook    OutboundWebhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  webhookId  Int
+  contract   Contract        @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId Int
+
+  deliveryId String @unique @db.VarChar(64)
+  event      String @db.VarChar(100)
+  payload    Json
+  nonce      String @db.VarChar(64)
+
+  status         WebhookDeliveryStatus @default(PENDENTE)
+  attempts       Int                   @default(0)
+  maxAttempts    Int                   @default(5)
+  lastStatusCode Int?
+  lastError      String?               @db.Text
+  nextRetryAt    DateTime?
+  deliveredAt    DateTime?
+  deadLetteredAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([contractId])
+  @@index([webhookId])
+  @@index([status, nextRetryAt])
+  @@index([event])
 }

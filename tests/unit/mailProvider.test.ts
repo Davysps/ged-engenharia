@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NoopMailProvider,
+  ResendMailProvider,
   SesMailProvider,
   generateInvitationToken,
   getMailProvider,
@@ -21,6 +22,9 @@ describe('MailProvider (DEC-015)', () => {
     warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     delete process.env.MAIL_PROVIDER;
     delete process.env.SES_FROM_ADDRESS;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_ADDRESS;
+    delete process.env.RESEND_API_URL;
   });
 
   afterEach(() => {
@@ -29,6 +33,10 @@ describe('MailProvider (DEC-015)', () => {
     else process.env.MAIL_PROVIDER = originalEnv.MAIL_PROVIDER;
     if (originalEnv.SES_FROM_ADDRESS === undefined) delete process.env.SES_FROM_ADDRESS;
     else process.env.SES_FROM_ADDRESS = originalEnv.SES_FROM_ADDRESS;
+    for (const key of ['RESEND_API_KEY', 'RESEND_FROM_ADDRESS', 'RESEND_API_URL'] as const) {
+      if (originalEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = originalEnv[key];
+    }
   });
 
   it('sem MAIL_PROVIDER configurado usa noop e avisa no log', async () => {
@@ -56,10 +64,69 @@ describe('MailProvider (DEC-015)', () => {
   });
 
   it('MAIL_PROVIDER desconhecido cai no noop (nunca finge enviar)', () => {
-    process.env.MAIL_PROVIDER = 'resend';
+    process.env.MAIL_PROVIDER = 'sendgrid';
     const provider = getMailProvider();
     expect(provider).toBeInstanceOf(NoopMailProvider);
     expect(warnSpy.mock.calls.flat().join(' ')).toContain('MAIL_PROVIDER não configurado');
+  });
+
+  it('MAIL_PROVIDER=resend exige RESEND_API_KEY', () => {
+    process.env.MAIL_PROVIDER = 'resend';
+    expect(() => getMailProvider()).toThrow(/RESEND_API_KEY/);
+  });
+
+  it('MAIL_PROVIDER=resend instancia o provedor Resend e envia via HTTP', async () => {
+    process.env.MAIL_PROVIDER = 'resend';
+    process.env.RESEND_API_KEY = 're_test_key';
+    process.env.RESEND_FROM_ADDRESS = 'nao-responda@bramen.test';
+    process.env.RESEND_API_URL = 'https://resend.local/emails';
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ id: 'msg_1' }), { status: 200 }));
+    try {
+      const provider = getMailProvider();
+      expect(provider).toBeInstanceOf(ResendMailProvider);
+      expect(provider.name).toBe('resend');
+
+      await provider.send({
+        to: 'cliente@exemplo.com',
+        subject: 'Assunto',
+        text: 'texto',
+        html: '<p>texto</p>',
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0]!;
+      expect(url).toBe('https://resend.local/emails');
+      expect((init as RequestInit).method).toBe('POST');
+      expect(JSON.parse(String((init as RequestInit).body))).toEqual({
+        from: 'nao-responda@bramen.test',
+        to: ['cliente@exemplo.com'],
+        subject: 'Assunto',
+        text: 'texto',
+        html: '<p>texto</p>',
+      });
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('ResendMailProvider propaga erro HTTP sem fingir envio', async () => {
+    process.env.MAIL_PROVIDER = 'resend';
+    process.env.RESEND_API_KEY = 're_test_key';
+    process.env.RESEND_FROM_ADDRESS = 'nao-responda@bramen.test';
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('invalid key', { status: 401 }));
+    try {
+      const provider = getMailProvider();
+      await expect(
+        provider.send({ to: 'cliente@exemplo.com', subject: 'x', text: 'x', html: '<p>x</p>' })
+      ).rejects.toThrow(/Resend respondeu 401/);
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it('MAIL_PROVIDER=ses exige SES_FROM_ADDRESS', () => {

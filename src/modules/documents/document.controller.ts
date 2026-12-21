@@ -17,6 +17,7 @@ import {
   documentListQuerySchema,
 } from './document.schemas';
 import { validateDocumentMetadata } from '../documentTypes/documentType.metadata';
+import { WorkflowTemplateService } from '../workflowTemplates/workflowTemplate.service';
 import { AuditService } from '../audit/audit.service';
 
 export const uploadDocument = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -199,6 +200,10 @@ export const uploadDocument = async (req: AuthRequest, res: Response): Promise<v
     // pre-signed URL). O Backend apenas regista a fileKey como referência.
     const { filePath, fileHash } = resolveFileReferences(fileKey);
 
+    // FASE 4.1: primeiro carimbo guiado pelo template de workflow do tipo
+    // de documento (fallback embutido: VERIFICACAO sem SLA/papel fixo).
+    const initialStamp = await WorkflowTemplateService.buildInitialStamp(contractId, documentTypeId);
+
     const newDocument = await prisma.document.create({
       data: {
         ...baseDocumentData,
@@ -213,7 +218,7 @@ export const uploadDocument = async (req: AuthRequest, res: Response): Promise<v
               create: {
                 requesterId: userId,
                 status: ApprovalStatus.PENDENTE,
-                stage: ApprovalStage.VERIFICACAO,
+                ...initialStamp,
               },
             },
           },
@@ -405,6 +410,12 @@ export const uploadRevision = async (req: AuthRequest, res: Response): Promise<v
 
     const { filePath, fileHash } = resolveFileReferences(fileKey);
 
+    // FASE 4.1: primeira carimbo da nova revisão guiado pelo template do tipo.
+    const initialStamp = await WorkflowTemplateService.buildInitialStamp(
+      document.contractId,
+      document.documentTypeId
+    );
+
     const newRevision = await prisma.$transaction(async (tx) => {
       
       await tx.revision.updateMany({
@@ -438,7 +449,7 @@ export const uploadRevision = async (req: AuthRequest, res: Response): Promise<v
             create: {
               requesterId: userId,
               status: ApprovalStatus.PENDENTE,
-              stage: ApprovalStage.VERIFICACAO
+              ...initialStamp,
             }
           }
         },
@@ -518,7 +529,7 @@ export const internalUpdateRevision = async (req: AuthRequest, res: Response): P
     const revision = await prisma.revision.findUnique({
       where: { id: revisionId },
       include: {
-        document: { select: { id: true, contractId: true } },
+        document: { select: { id: true, contractId: true, documentTypeId: true } },
         approvalWorkflows: { orderBy: { requestedAt: 'asc' } },
       },
     });
@@ -603,6 +614,11 @@ export const internalUpdateRevision = async (req: AuthRequest, res: Response): P
       file.mimetype
     );
 
+    const initialStamp = await WorkflowTemplateService.buildInitialStamp(
+      revision.document.contractId,
+      revision.document.documentTypeId
+    );
+
     const updatedRevision = await prisma.$transaction(async (tx) => {
       // 1. Atualiza o arquivo e devolve a revisão ao ciclo (EM_REVISAO)
       const updated = await tx.revision.update({
@@ -623,8 +639,8 @@ export const internalUpdateRevision = async (req: AuthRequest, res: Response): P
         data: {
           revisionId,
           requesterId: userId,
-          stage: ApprovalStage.VERIFICACAO,
           status: ApprovalStatus.PENDENTE,
+          ...initialStamp,
         },
       });
 

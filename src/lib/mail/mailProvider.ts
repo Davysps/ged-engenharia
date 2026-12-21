@@ -23,7 +23,59 @@ export class NoopMailProvider implements MailProvider {
   }
 }
 
+/**
+ * Fallback pela mesma interface (DEC-015): Resend HTTP API. Usado quando
+ * MAIL_PROVIDER=resend e as credenciais estão configuradas. O envio real
+ * depende da chave; em testes o provider é injetado no processador da fila.
+ */
+export class ResendMailProvider implements MailProvider {
+  name = 'resend';
+
+  private apiKey: string;
+  private fromAddress: string;
+  private endpoint: string;
+
+  constructor() {
+    const apiKey = process.env.RESEND_API_KEY ?? '';
+    const fromAddress = process.env.RESEND_FROM_ADDRESS ?? process.env.SES_FROM_ADDRESS ?? '';
+    if (!apiKey) {
+      throw new Error('RESEND_API_KEY não definido nas variáveis de ambiente.');
+    }
+    if (!fromAddress) {
+      throw new Error('RESEND_FROM_ADDRESS (ou SES_FROM_ADDRESS) não definido nas variáveis de ambiente.');
+    }
+    this.apiKey = apiKey;
+    this.fromAddress = fromAddress;
+    this.endpoint = process.env.RESEND_API_URL ?? 'https://api.resend.com/emails';
+  }
+
+  async send(message: MailMessage): Promise<void> {
+    const response = await fetch(this.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.fromAddress,
+        to: [message.to],
+        subject: message.subject,
+        text: message.text,
+        html: message.html,
+      }),
+    });
+
+    if (!response.ok) {
+      const details = await response.text().catch(() => '');
+      throw new Error(
+        `Resend respondeu ${response.status}${details ? `: ${details.slice(0, 300)}` : ''}`
+      );
+    }
+  }
+}
+
 let sesProvider: SesMailProvider | null = null;
+let resendProvider: ResendMailProvider | null = null;
 
 export class SesMailProvider implements MailProvider {
   name = 'ses';
@@ -68,6 +120,10 @@ export function getMailProvider(): MailProvider {
   if (provider === 'ses') {
     if (!sesProvider) sesProvider = new SesMailProvider();
     return sesProvider;
+  }
+  if (provider === 'resend') {
+    if (!resendProvider) resendProvider = new ResendMailProvider();
+    return resendProvider;
   }
   if (provider === 'noop') {
     return new NoopMailProvider();

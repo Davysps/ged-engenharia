@@ -19,6 +19,9 @@ import contractRoutes from './modules/contracts/contract.routes';
 import invitationRoutes from './modules/clients/invitation.routes';
 import portalRoutes from './modules/portal/portal.routes';
 import documentTypeRoutes from './modules/documentTypes/documentType.routes';
+import workflowTemplateRoutes from './modules/workflowTemplates/workflowTemplate.routes';
+import webhookRoutes from './modules/webhooks/webhook.routes';
+import internalRoutes from './modules/internal/internal.routes';
 
 dotenv.config();
 
@@ -124,6 +127,10 @@ export function createApp() {
   // Fase 1A: Carteira de clientes da consultoria (organization-scoped)
   app.use('/clients', clientRoutes);
 
+  // Fase 4.4: Webhooks de saída por contrato e jobs internos (outbox/webhooks)
+  app.use('/contracts/:contractId/webhooks', webhookRoutes);
+  app.use('/internal', internalRoutes);
+
   // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
   app.use('/contracts', contractRoutes);
 
@@ -133,6 +140,9 @@ export function createApp() {
 
   // Fase 3.2: Tipos de documento e metadados dinâmicos (Document Control 2.0)
   app.use('/document-types', documentTypeRoutes);
+
+  // Fase 4.1: Templates de workflow configuráveis por contrato/tipo
+  app.use('/workflow-templates', workflowTemplateRoutes);
 
   return app;
 }

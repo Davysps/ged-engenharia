@@ -3,10 +3,28 @@ import { prisma } from '../../prisma';
 import { runWithTenant } from '../../lib/tenantContext';
 import { resolveApprovalScope } from '../../lib/db/adminBootstrap';
 import { AuthRequest } from '../../middlewares/auth.middleware';
-import { ApprovalStatus, ApprovalStage, RevisionStatus } from '@prisma/client';
+import {
+  ApprovalStatus,
+  ApprovalStage,
+  Prisma,
+  RevisionStatus,
+  type ContractRole,
+} from '@prisma/client';
 import { approvalActionSchema } from './approval.schemas';
 import { uploadFileToS3 } from '../../services/s3.service';
 import { AuditService } from '../audit/audit.service';
+import { WorkflowTemplateService } from '../workflowTemplates/workflowTemplate.service';
+import {
+  findUnknownChecklistLabels,
+  mergeChecklist,
+  parseStoredChecklist,
+  pendingChecklistLabels,
+} from '../../lib/approvalChecklist';
+import { computeApprovalSignature } from '../../lib/approvalSignature';
+import { EmailOutboxService } from '../../services/emailOutbox.service';
+import { buildClientDecisionEmail } from '../../lib/mail/emailTemplates';
+import { WebhookService } from '../webhooks/webhook.service';
+import { sseHub } from '../portal/sseHub';
 
 const STAGE_LABEL: Record<ApprovalStage, string> = {
   VERIFICACAO: 'Verificação (Time Interno)',
@@ -81,7 +99,11 @@ export const getPendingApprovals = async (req: AuthRequest, res: Response): Prom
       dataSolicitacao: p.requestedAt.toISOString(),
       stage: p.stage,
       stageLabel: STAGE_LABEL[p.stage],
-      isClient: p.isClient
+      isClient: p.isClient,
+      // FASE 4.2: checklist do carimbo e dados de SLA/papel exigido
+      checklist: parseStoredChecklist(p.checklist),
+      dueAt: p.dueAt ? p.dueAt.toISOString() : null,
+      requiredRole: p.requiredRole,
     }));
 
     res.status(200).json(formattedPending);
@@ -120,8 +142,9 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
     const parsed = approvalActionSchema.parse({
       status: req.body.status,
       comments: req.body.comments,
+      checklist: req.body.checklist,
     });
-    const { status, comments } = parsed;
+    const { status, comments, checklist: submittedChecklist } = parsed;
 
     // ── Upload opcional do PDF comentado ──────────────────────────────────
     // Só é permitido anexar arquivo nos carimbos que exigem retorno ao autor:
@@ -167,9 +190,21 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
         const workflow = await prisma.approvalWorkflow.findUnique({
           where: { id: approvalId },
           include: {
+            // FASE 4.1: template do carimbo (quando criado a partir de template)
+            templateStage: {
+              include: {
+                template: {
+                  include: { stages: { orderBy: { ordem: 'asc' } } },
+                },
+              },
+            },
             revision: {
               include: {
-                document: true,
+                document: {
+                  include: {
+                    contract: { select: { nome: true } },
+                  },
+                },
                 approvalWorkflows: { orderBy: { requestedAt: 'asc' } }
               }
             }
@@ -214,13 +249,31 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
             });
             return;
           }
-          if (!membership) {
-            res.status(403).json({ error: 'Acesso negado: você não é membro deste contrato.' });
+          // Portal do cliente: vínculo via ClientMembership no cliente dono do
+          // contrato (usuários externos não possuem ContractMembership).
+          const clientMembership = await prisma.clientMembership.findFirst({
+            where: {
+              userId,
+              client: { contracts: { some: { id: contractId } } },
+            },
+            select: { id: true, role: true },
+          });
+          if (!clientMembership) {
+            res.status(403).json({ error: 'Acesso negado: você não é membro deste cliente.' });
+            return;
+          }
+          if (!['CLIENT_ADMIN', 'CLIENT_REVIEWER'].includes(clientMembership.role)) {
+            res.status(403).json({
+              error: 'Acesso negado: perfil do portal somente leitura não pode registrar decisões.',
+              code: 'CLIENT_VIEWER_READ_ONLY',
+            });
             return;
           }
         } else {
-          const internalRoles =
-            stage === ApprovalStage.APROVACAO
+          // FASE 4.1: papel exigido pelo template prevalece sobre o padrão.
+          const internalRoles = workflow.requiredRole
+            ? [workflow.requiredRole]
+            : stage === ApprovalStage.APROVACAO
               ? ['GESTOR', 'COORDENADOR']
               : ['GESTOR', 'COORDENADOR', 'ENGENHEIRO'];
           if (!membership || !internalRoles.includes(membership.role) || isClient) {
@@ -231,17 +284,67 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
           }
         }
 
+        // ── FASE 4.2: CHECKLIST DE REVISÃO ───────────────────────────────
+        // O checklist canônico vive no carimbo (copiado do template do estágio
+        // na criação). Itens desconhecidos são rejeitados; aprovar sem ressalvas
+        // exige todos os itens concluídos.
+        const storedChecklist = parseStoredChecklist(workflow.checklist);
+        if (storedChecklist.length > 0 && submittedChecklist) {
+          const unknownLabels = findUnknownChecklistLabels(storedChecklist, submittedChecklist);
+          if (unknownLabels.length > 0) {
+            res.status(400).json({
+              error: `Itens de checklist não pertencem a este carimbo: ${unknownLabels.join(', ')}.`,
+            });
+            return;
+          }
+        }
+        const mergedChecklist =
+          storedChecklist.length > 0
+            ? mergeChecklist(storedChecklist, submittedChecklist)
+            : submittedChecklist && submittedChecklist.length > 0
+              ? mergeChecklist([], submittedChecklist)
+              : null;
+        if (status === ApprovalStatus.APROVADO && mergedChecklist) {
+          const pendingLabels = pendingChecklistLabels(mergedChecklist);
+          if (pendingLabels.length > 0) {
+            res.status(400).json({
+              error: `Conclua todos os itens do checklist antes de aprovar sem ressalvas. Pendentes: ${pendingLabels.join(', ')}.`,
+            });
+            return;
+          }
+        }
+
         // ── TRANSIÇÃO DE ESTADO DA MÁQUINA ────────────────────────────────
         // Define o novo status da revisão e se um próximo carimbo deve ser criado
         // (nunca sobrescreve o carimbo atual: cada transição cria um registro novo).
         let nextRevisionStatus: RevisionStatus = workflow.revision.status;
-        let nextStage: ApprovalStage | null = null;
+        let nextStamp: {
+          stage: ApprovalStage;
+          templateStageId: number | null;
+          requiredRole: ContractRole | null;
+          dueAt: Date | null;
+        } | null = null;
 
         if (stage === ApprovalStage.VERIFICACAO) {
           if (status === ApprovalStatus.APROVADO) {
-            // Verificação limpa → avança para o Carimbo 2 (Coordenação)
-            nextRevisionStatus = RevisionStatus.EM_REVISAO;
-            nextStage = ApprovalStage.APROVACAO;
+            // Verificação limpa → avança para o próximo estágio interno
+            if (workflow.templateStage) {
+              // FASE 4.1: template decide se há Coordenação (APROVACAO) e SLA/papel.
+              nextStamp = WorkflowTemplateService.buildNextInternalStamp(
+                workflow.templateStage.template.stages,
+                stage
+              );
+              nextRevisionStatus = nextStamp ? RevisionStatus.EM_REVISAO : RevisionStatus.APROVADO;
+            } else {
+              // Verificação limpa → avança para o Carimbo 2 (Coordenação)
+              nextRevisionStatus = RevisionStatus.EM_REVISAO;
+              nextStamp = {
+                stage: ApprovalStage.APROVACAO,
+                templateStageId: null,
+                requiredRole: null,
+                dueAt: null,
+              };
+            }
           } else {
             // Retorno ao autor → Revisão Verificação
             nextRevisionStatus = RevisionStatus.REJEITADO;
@@ -264,16 +367,40 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
           }
         }
 
+        // ── FASE 4.2: ASSINATURA ELETRÔNICA DO PARECER ─────────────────────
+        // SHA-256 canônico de contrato, carimbo, revisão, hash do arquivo,
+        // estágio, decisão, revisor, timestamp, IP, comentário e checklist.
+        const reviewedAt = new Date();
+        const signerIp = req.ip ?? null;
+        const signatureHash = computeApprovalSignature({
+          contractId,
+          approvalId,
+          revisionId: workflow.revisionId,
+          fileHash: workflow.revision.fileHash ?? '',
+          stage,
+          status: actionWorkflow,
+          reviewerId: userId,
+          reviewedAt,
+          ip: signerIp,
+          comments: actionComments,
+          checklist: mergedChecklist,
+        });
+
         await prisma.$transaction(async (tx) => {
           await tx.approvalWorkflow.update({
             where: { id: approvalId },
             data: {
               status: actionWorkflow,
               reviewer: { connect: { id: userId } },
-              reviewedAt: new Date(),
+              reviewedAt,
               comments: actionComments,
               commentedFileUrl: commentedFileUrl,
               isClient: isClient,
+              signatureHash,
+              signerIp,
+              ...(mergedChecklist
+                ? { checklist: mergedChecklist as unknown as Prisma.InputJsonValue }
+                : {}),
             }
           });
 
@@ -283,13 +410,13 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
           });
 
           // Gera o próximo carimbo PENDENTE (novo registro — histórico preservado)
-          if (nextStage) {
+          if (nextStamp) {
             await tx.approvalWorkflow.create({
               data: {
                 revisionId: workflow.revisionId,
                 requesterId: workflow.requesterId,
-                stage: nextStage,
                 status: ApprovalStatus.PENDENTE,
+                ...nextStamp,
               }
             });
           }
@@ -313,13 +440,73 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
             hasComments: !!actionComments,
             hasCommentedFile: !!commentedFileUrl,
             isClient,
+            checklist: mergedChecklist,
+            signatureHash,
           },
           ipAddress: req.ip ?? null,
         });
 
+        // ── FASE 4.4: SSE + webhook de saída + e-mail transacional ──────
+        const documentId = workflow.revision.document.id;
+        const documentCode = workflow.revision.document.codigoDocumento;
+        const versionLabel = workflow.revision.versionLabel;
+
+        sseHub.publishToContract(contractId, 'inbox.updated', {
+          type: 'APPROVAL_DECIDED',
+          approvalId,
+          documentId,
+          revisionId: workflow.revisionId,
+          stage,
+          status,
+          isClient,
+        });
+
+        await WebhookService.emitEventSafe(contractId, 'approval.decided', {
+          approvalId,
+          documentId,
+          revisionId: workflow.revisionId,
+          codigoDocumento: documentCode,
+          versionLabel,
+          stage,
+          status,
+          isClient,
+          signatureHash,
+        });
+
+        if (isClient && stage === ApprovalStage.CLIENTE && workflow.requesterId) {
+          const requester = await prisma.user.findUnique({
+            where: { id: workflow.requesterId },
+            select: { email: true, nome: true, isClient: true },
+          });
+          if (requester?.email && !requester.isClient) {
+            const appUrl = process.env.APP_URL ?? 'http://localhost:5173';
+            const content = buildClientDecisionEmail({
+              recipientName: requester.nome,
+              contractName: workflow.revision.document.contract.nome,
+              documentCode,
+              revisionLabel: versionLabel,
+              status,
+              portalUrl: `${appUrl}/documentos/${documentId}`,
+            });
+            await EmailOutboxService.enqueueSafe({
+              to: requester.email,
+              ...content,
+              template: 'client_decision',
+              contractId,
+              metadata: {
+                approvalId,
+                documentId,
+                revisionId: workflow.revisionId,
+                status,
+              },
+            });
+          }
+        }
+
         res.status(200).json({
           message: `Documento processado como ${status} com sucesso.`,
           stage: stage,
+          signatureHash,
         });
       }
     );

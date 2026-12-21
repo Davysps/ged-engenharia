@@ -54,6 +54,11 @@ export interface WorkPackageRef {
 // Approval Workflow
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface ApprovalChecklistItem {
+  label: string;
+  checked: boolean;
+}
+
 export interface ApprovalWorkflowDetail {
   id: number;
   status: ApprovalStatus;
@@ -64,10 +69,17 @@ export interface ApprovalWorkflowDetail {
   comments: string | null;
   // PATCH 10.2: Link do PDF comentado anexado na análise
   commentedFileUrl: string | null;
-  // ÉPICO 10: Atores — true = Cliente (externo), false = Time (interno)
+  // ÉPICO 10: Atores - true = Cliente (externo), false = Time (interno)
   isClient: boolean;
   requestedAt: string;
   reviewedAt: string | null;
+  // FASE 4.2: checklist do parecer, SLA e assinatura eletrônica do revisor
+  checklist?: ApprovalChecklistItem[] | null;
+  dueAt?: string | null;
+  requiredRole?: ContractRole | null;
+  templateStageId?: number | null;
+  signatureHash?: string | null;
+  signerIp?: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
