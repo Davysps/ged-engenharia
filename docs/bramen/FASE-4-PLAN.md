@@ -1,7 +1,7 @@
 # Fase 4 — Workflow configurável, GRD 2.0, assinatura e notificações
 
-> Plano vivo da Fase 4 (branch `feat/fase-4-workflow-grd`). Decisões: `05-DECISOES.md`
-> (DEC-026 e DEC-027). Roadmap: `04-ROADMAP.md`.
+> Plano vivo da Fase 4 (branch `feat/fase-4-workflow-grd`, mergeada na `main` em 2026-12-21 em
+> `d1f26ee`). Decisões: `05-DECISOES.md` (DEC-026 a DEC-029). Roadmap: `04-ROADMAP.md`.
 
 ## 1. Escopo (roadmap)
 - Workflow templates por contrato/tipo (papel, estágio, SLA, paralelo, opcional), mantendo o padrão
@@ -196,4 +196,4 @@ npm run test
   CI aplica migrations em banco vazio e valida replay.
 - O3 (DWG/ODA) segue aberto: viewer DXF nativo entregue (DEC-025); conversão DWG no worker fora do
   escopo atual.
-- Merge da Fase 4 na `main` apenas após gate da fase e aprovação explícita.
+- Merge da Fase 4 na `main` realizado em 2026-12-21 (`d1f26ee`) após gate da fase e aprovação explícita.

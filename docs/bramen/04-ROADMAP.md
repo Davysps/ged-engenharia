@@ -25,7 +25,7 @@
 | 1 | Núcleo multi-tenant da consultoria | **Concluída** | `feat/fase-1-nucleo-multi-tenant` (mergeada) |
 | 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
-| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Etapas 4.1–4.4 concluídas** (aguardando OK para merge) | `feat/fase-4-workflow-grd` |
+| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Concluída** | `feat/fase-4-workflow-grd` (mergeada em `d1f26ee`) |
 | 5 | Inteligência Bramen (IA) | Não iniciada | — |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
 | 7 | Analytics e Planejamento | Não iniciada | — |
@@ -282,7 +282,10 @@ testes backend 37 arquivos / 316 testes, frontend 27 arquivos / 174 testes e wor
 cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (novos: 100% `sseHub` e
 `emailTemplates`, 95,9% `webhook.controller`, 93,8% `webhookSignature`, 91,3% `mailProvider`, 91,0%
 `webhook.service`, 86,3% `webhookUrl`; portal: 97,5% `portal.controller` e 93,1% `portal.service`).
-Aguardando OK do usuário para merge da Fase 4 na `main`.
+
+**Status da Fase 4:** implementação concluída na branch `feat/fase-4-workflow-grd`
+(etapas 4.1–4.4) e **mergeada na `main` em 2026-12-21** (`d1f26ee`). A próxima fase é a
+Fase 5 — Inteligência Bramen (IA), após definição do provedor/orçamento (O4).
 
 ## 4. Como retomar o contexto em uma nova sessão
 
