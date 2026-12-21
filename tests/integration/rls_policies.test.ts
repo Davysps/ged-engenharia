@@ -25,6 +25,10 @@ const GRD_V2_RLS_MIGRATION_SQL = resolve(
   process.cwd(),
   'prisma/migrations/20261220140000_fase4_grd_v2/migration.sql'
 );
+const PORTAL_WEBHOOKS_RLS_MIGRATION_SQL = resolve(
+  process.cwd(),
+  'prisma/migrations/20261221120000_fase4_portal_notifications_webhooks/migration.sql'
+);
 
 const TENANT_TABLES = [
   'Organization',
@@ -49,6 +53,9 @@ const TENANT_TABLES = [
   'TransmittalItem',
   'TransmittalRecipient',
   'TransmittalDistributionLog',
+  'EmailOutbox',
+  'OutboundWebhook',
+  'WebhookDelivery',
   'TimeLog',
   'DocumentLink',
 ];
@@ -86,6 +93,9 @@ async function ensureRlsPoliciesApplied(): Promise<void> {
   await ensurePolicyFromMigration(MIGRATION_SQL, 'Document');
   await ensurePolicyFromMigration(FASE3_RLS_MIGRATION_SQL, 'DocumentType');
   await ensurePolicyFromMigration(GRD_V2_RLS_MIGRATION_SQL, 'TransmittalRecipient');
+  await ensurePolicyFromMigration(PORTAL_WEBHOOKS_RLS_MIGRATION_SQL, 'OutboundWebhook');
+  await ensurePolicyFromMigration(PORTAL_WEBHOOKS_RLS_MIGRATION_SQL, 'WebhookDelivery');
+  await ensurePolicyFromMigration(PORTAL_WEBHOOKS_RLS_MIGRATION_SQL, 'EmailOutbox');
 }
 
 async function ensureProbeRole(): Promise<void> {

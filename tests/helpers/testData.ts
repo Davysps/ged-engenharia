@@ -34,6 +34,9 @@ export async function purgeOrganizationsBySlugPrefix(prefix: string): Promise<vo
     if (contractIds.length > 0) {
       // AuditLog tem FK RESTRICT e é append-only na aplicação; aqui é teardown de teste.
       await prisma.$executeRaw`DELETE FROM "AuditLog" WHERE "contractId" IN (${Prisma.join(contractIds)})`;
+      await prisma.webhookDelivery.deleteMany({ where: { contractId: { in: contractIds } } });
+      await prisma.outboundWebhook.deleteMany({ where: { contractId: { in: contractIds } } });
+      await prisma.emailOutbox.deleteMany({ where: { contractId: { in: contractIds } } });
       await prisma.contractMembership.deleteMany({ where: { contractId: { in: contractIds } } });
       // Transmittals/GRDs têm FK RESTRICT com Contract e itens com Revision.
       // Destinatários e logs de distribuição caem por ON DELETE CASCADE.
@@ -53,6 +56,7 @@ export async function purgeOrganizationsBySlugPrefix(prefix: string): Promise<vo
     await prisma.client.deleteMany({ where: { id: { in: clientIds } } });
   }
 
+  await prisma.emailOutbox.deleteMany({ where: { organizationId: { in: organizationIds } } });
   await prisma.subscription.deleteMany({ where: { organizationId: { in: organizationIds } } });
   await prisma.organizationInvitation.deleteMany({ where: { organizationId: { in: organizationIds } } });
   await prisma.organizationMembership.deleteMany({ where: { organizationId: { in: organizationIds } } });
@@ -67,6 +71,8 @@ export async function purgeUsersByEmailPrefix(prefix: string): Promise<void> {
   const userIds = users.map((user) => user.id);
   if (userIds.length === 0) return;
 
+  await prisma.outboundWebhook.deleteMany({ where: { createdById: { in: userIds } } });
+  await prisma.emailOutbox.deleteMany({ where: { toEmail: { startsWith: prefix } } });
   await prisma.contractMembership.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.clientMembership.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.workflowTemplate.deleteMany({ where: { createdById: { in: userIds } } });

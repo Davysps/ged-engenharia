@@ -21,6 +21,10 @@ import {
   pendingChecklistLabels,
 } from '../../lib/approvalChecklist';
 import { computeApprovalSignature } from '../../lib/approvalSignature';
+import { EmailOutboxService } from '../../services/emailOutbox.service';
+import { buildClientDecisionEmail } from '../../lib/mail/emailTemplates';
+import { WebhookService } from '../webhooks/webhook.service';
+import { sseHub } from '../portal/sseHub';
 
 const STAGE_LABEL: Record<ApprovalStage, string> = {
   VERIFICACAO: 'Verificação (Time Interno)',
@@ -196,7 +200,11 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
             },
             revision: {
               include: {
-                document: true,
+                document: {
+                  include: {
+                    contract: { select: { nome: true } },
+                  },
+                },
                 approvalWorkflows: { orderBy: { requestedAt: 'asc' } }
               }
             }
@@ -248,10 +256,17 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
               userId,
               client: { contracts: { some: { id: contractId } } },
             },
-            select: { id: true },
+            select: { id: true, role: true },
           });
           if (!clientMembership) {
             res.status(403).json({ error: 'Acesso negado: você não é membro deste cliente.' });
+            return;
+          }
+          if (!['CLIENT_ADMIN', 'CLIENT_REVIEWER'].includes(clientMembership.role)) {
+            res.status(403).json({
+              error: 'Acesso negado: perfil do portal somente leitura não pode registrar decisões.',
+              code: 'CLIENT_VIEWER_READ_ONLY',
+            });
             return;
           }
         } else {
@@ -430,6 +445,63 @@ export const handleApprovalAction = async (req: AuthRequest, res: Response): Pro
           },
           ipAddress: req.ip ?? null,
         });
+
+        // ── FASE 4.4: SSE + webhook de saída + e-mail transacional ──────
+        const documentId = workflow.revision.document.id;
+        const documentCode = workflow.revision.document.codigoDocumento;
+        const versionLabel = workflow.revision.versionLabel;
+
+        sseHub.publishToContract(contractId, 'inbox.updated', {
+          type: 'APPROVAL_DECIDED',
+          approvalId,
+          documentId,
+          revisionId: workflow.revisionId,
+          stage,
+          status,
+          isClient,
+        });
+
+        await WebhookService.emitEventSafe(contractId, 'approval.decided', {
+          approvalId,
+          documentId,
+          revisionId: workflow.revisionId,
+          codigoDocumento: documentCode,
+          versionLabel,
+          stage,
+          status,
+          isClient,
+          signatureHash,
+        });
+
+        if (isClient && stage === ApprovalStage.CLIENTE && workflow.requesterId) {
+          const requester = await prisma.user.findUnique({
+            where: { id: workflow.requesterId },
+            select: { email: true, nome: true, isClient: true },
+          });
+          if (requester?.email && !requester.isClient) {
+            const appUrl = process.env.APP_URL ?? 'http://localhost:5173';
+            const content = buildClientDecisionEmail({
+              recipientName: requester.nome,
+              contractName: workflow.revision.document.contract.nome,
+              documentCode,
+              revisionLabel: versionLabel,
+              status,
+              portalUrl: `${appUrl}/documentos/${documentId}`,
+            });
+            await EmailOutboxService.enqueueSafe({
+              to: requester.email,
+              ...content,
+              template: 'client_decision',
+              contractId,
+              metadata: {
+                approvalId,
+                documentId,
+                revisionId: workflow.revisionId,
+                status,
+              },
+            });
+          }
+        }
 
         res.status(200).json({
           message: `Documento processado como ${status} com sucesso.`,

@@ -373,6 +373,64 @@
   frontend ganha rota pública `/grd/confirmar/:token` e componentes `RecipientEditor`,
   `AcknowledgmentLinksPanel`, `GrdDetailPanel` e `lib/grd.ts`.
 
+## DEC-029 — Portal do cliente, notificações transacionais, SSE e webhooks de saída (Fase 4.4)
+- **Data:** 2026-12-21
+- **Status:** aceita
+- **Decisão:**
+  1. **Portal do cliente:** `GET /portal/inbox` agrega pendências de análise (`CLIENT_APPROVAL`,
+     somente carimbos `CLIENTE`/`PENDENTE`) e de ciência de GRD (`GRD_ACKNOWLEDGMENT`, destinatário
+     com e-mail do ator), com resumo e flags `canDecide`/`canAcknowledge` (`false` para
+     `CLIENT_VIEWER`), sem jamais expor carimbos `VERIFICACAO`/`APROVACAO`. `GET
+     /portal/documents/:documentId` delega ao `DocumentService` com `{ isClient: true }`
+     (sanitização canônica). `POST /portal/approvals/:id/action` exige `ClientMembership` com
+     `CLIENT_ADMIN`/`CLIENT_REVIEWER`, carimbo `CLIENTE` pendente e delega à máquina de estados
+     canônica de aprovações. `POST /portal/inbox/grd/:recipientId/acknowledge` valida membership,
+     papel de decisão e e-mail do destinatário, trata expiração/revogação/idempotência, grava log
+     `ACKNOWLEDGED` + auditoria `ACKNOWLEDGE_GRD` e publica webhook/SSE.
+  2. **E-mail transacional via outbox:** `EmailOutbox` (`PENDENTE`/`ENVIANDO`/`ENVIADO`/`FALHA`)
+     recebe enfileiramento no contexto de tenant (`enqueueSafe` best-effort); o processador usa
+     `adminPrisma` com claim atômico `PENDENTE → ENVIANDO`, backoff exponencial
+     (`EMAIL_OUTBOX_RETRY_BASE_MS`, teto 24 h) e DLQ lógica `FALHA` após
+     `EMAIL_OUTBOX_MAX_ATTEMPTS`. Provedores atrás de `MailProvider`: AWS SES (padrão),
+     `ResendMailProvider` (fallback, `RESEND_API_KEY`/`RESEND_FROM_ADDRESS`/`RESEND_API_URL`) e
+     `NoopMailProvider` em dev/testes (nenhum e-mail real em teste). Templates com escape HTML para
+     convite, acknowledgment/pendência de GRD e decisão do cliente. `EmailOutbox` fica fora do
+     isolamento automático da extensão Prisma (tem `organizationId`/`contractId` opcionais) e é
+     protegido por RLS.
+  3. **SSE:** `SseHub` em memória assina cada conexão de `GET /portal/events` com os `contractIds`
+     derivados das `ClientMembership` do ator; publica `ready`, `inbox.updated` e heartbeat
+     (`SSE_HEARTBEAT_MS`, padrão 25 s). O frontend usa `fetch` com header `Authorization` (EventSource
+     nativo não permite headers customizados), parser incremental de SSE e reconexão exponencial.
+     Limitação conhecida: hub em memória não cruza múltiplas instâncias da API (evoluir para
+     pub/sub Redis quando houver escala horizontal).
+  4. **Webhooks de saída:** `OutboundWebhook` e `WebhookDelivery` (tenant-scoped, RLS + extensão
+     Prisma) com eventos `grd.emitted`, `grd.acknowledged`, `approval.decided` e wildcard `*`; CRUD
+     restrito a `GESTOR`/`COORDENADOR`, segredo devolvido apenas na criação/rotação. Assinatura
+     `sha256=<hex>` = HMAC-SHA256 sobre `${timestamp}.${nonce}.${body}` com headers
+     `x-bramen-event`, `x-bramen-delivery`, `x-bramen-timestamp`, `x-bramen-nonce` e
+     `x-bramen-signature`; `WebhookReplayGuard` rejeita nonce reutilizado; validação de URL bloqueia
+     esquemas não HTTP(S) e redes privadas em produção (exceto `WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`).
+     Entrega com timeout (`WEBHOOK_TIMEOUT_MS`), retry exponencial (`WEBHOOK_RETRY_BASE_MS`), DLQ
+     lógica `DESCARTADO` após `WEBHOOK_MAX_ATTEMPTS` e retry manual que recoloca em `PENDENTE`.
+     Dispatch inline desligado em `NODE_ENV=test`; jobs internos
+     `POST /internal/email-outbox/process` e `POST /internal/webhooks/process` exigem
+     `x-internal-secret` (`GED_INTERNAL_SECRET`).
+  5. **Isolamento e migration:** `OutboundWebhook` e `WebhookDelivery` entram em
+     `TENANT_SCOPED_MODELS`; `TransmittalRecipient`/logs continuam com RLS herdada do `Transmittal`;
+     `EmailOutbox` tem RLS por `organization_id`/`contract_id`; migration
+     `20261221120000_fase4_portal_notifications_webhooks` contém DDL + políticas.
+- **Racional:** separar envio externo do fluxo transacional evita perda de notificações e bloqueio
+  por falha de provedor; SSE dá atualização em tempo real sem polling agressivo; assinatura
+  HMAC com timestamp + nonce e guarda de replay permite ao receptor comprovar autenticidade e
+  bloquear reenvio; o portal reutiliza a máquina de estados e a sanitização existentes, garantindo
+  vazamento zero de carimbos internos e isolamento multi-tenant.
+- **Consequência:** novas envs `EMAIL_OUTBOX_MAX_ATTEMPTS`, `EMAIL_OUTBOX_RETRY_BASE_MS`,
+  `RESEND_API_KEY`/`RESEND_FROM_ADDRESS`/`RESEND_API_URL`, `SSE_HEARTBEAT_MS`,
+  `WEBHOOK_MAX_ATTEMPTS`, `WEBHOOK_RETRY_BASE_MS`, `WEBHOOK_TIMEOUT_MS`, `WEBHOOK_DISPATCH_INLINE`,
+  `WEBHOOK_ALLOW_PRIVATE_NETWORKS` e `GED_INTERNAL_SECRET` (já usado pelos callbacks); frontend ganha
+  rota `/portal/documentos/:documentId` e componentes `PortalInbox`/`usePortalEvents`; testes backend
+  37 arquivos / 316 testes, frontend 27 arquivos / 174 testes.
+
 ---
 
 ## Decisões abertas (resolver antes da fase indicada)

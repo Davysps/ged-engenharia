@@ -20,6 +20,8 @@ import invitationRoutes from './modules/clients/invitation.routes';
 import portalRoutes from './modules/portal/portal.routes';
 import documentTypeRoutes from './modules/documentTypes/documentType.routes';
 import workflowTemplateRoutes from './modules/workflowTemplates/workflowTemplate.routes';
+import webhookRoutes from './modules/webhooks/webhook.routes';
+import internalRoutes from './modules/internal/internal.routes';
 
 dotenv.config();
 
@@ -124,6 +126,10 @@ export function createApp() {
 
   // Fase 1A: Carteira de clientes da consultoria (organization-scoped)
   app.use('/clients', clientRoutes);
+
+  // Fase 4.4: Webhooks de saída por contrato e jobs internos (outbox/webhooks)
+  app.use('/contracts/:contractId/webhooks', webhookRoutes);
+  app.use('/internal', internalRoutes);
 
   // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
   app.use('/contracts', contractRoutes);

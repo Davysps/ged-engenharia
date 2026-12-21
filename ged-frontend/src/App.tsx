@@ -19,6 +19,7 @@ import { PlanningHome } from './features/planning/pages/PlanningHome';
 import { ClientsHome } from './features/clients/pages/ClientsHome';
 import { ClientDetail } from './features/clients/pages/ClientDetail';
 import { PortalHome } from './features/portal/pages/PortalHome';
+import { PortalDocumentPage } from './features/portal/pages/PortalDocumentPage';
 import { DocumentTypesPage } from './features/documentTypes/pages/DocumentTypesPage';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
@@ -76,6 +77,16 @@ function AppRoutes() {
         element={
           <PrivateRoute>
             <PortalHome />
+          </PrivateRoute>
+        }
+      />
+
+      {/* Fase 4.4: revisão de documento pelo portal (somente carimbos CLIENTE) */}
+      <Route
+        path="/portal/documentos/:documentId"
+        element={
+          <PrivateRoute>
+            <PortalDocumentPage />
           </PrivateRoute>
         }
       />

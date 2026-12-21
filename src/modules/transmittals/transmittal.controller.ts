@@ -29,6 +29,13 @@ import {
   type TransmittalSnapshotItemInput,
 } from '../../lib/transmittalSnapshot';
 import { sendToTransmittalQueue, type TransmittalQueueItem } from '../../services/sqs.service';
+import { EmailOutboxService } from '../../services/emailOutbox.service';
+import {
+  buildGrdAcknowledgmentEmail,
+  buildPendingClientApprovalEmail,
+} from '../../lib/mail/emailTemplates';
+import { WebhookService } from '../webhooks/webhook.service';
+import { sseHub } from '../portal/sseHub';
 
 const RECIPIENT_PUBLIC_SELECT = {
   id: true,
@@ -539,6 +546,102 @@ export class TransmittalController {
         console.error('[TransmittalController] Falha ao enfileirar GRD para o worker:', queueError);
       }
 
+      // FASE 4.4: notificações transacionais (outbox), SSE e webhook de saída.
+      // Best-effort: falha de notificação nunca desfaz a emissão da GRD.
+      try {
+        const contractInfo = await prisma.contract.findUnique({
+          where: { id: contractId },
+          select: { nome: true, clientId: true },
+        });
+        const contractName = contractInfo?.nome ?? `Contrato ${contractId}`;
+        const appUrl = process.env.APP_URL ?? 'http://localhost:5173';
+
+        for (const link of created.acknowledgmentLinks) {
+          if (!link.email) continue;
+          const content = buildGrdAcknowledgmentEmail({
+            recipientName: link.nome,
+            transmittalCode: created.transmittal.codigo,
+            transmittalSubject: assunto,
+            contractName,
+            acknowledgmentUrl: link.url,
+            dueAt: parsedDueAt,
+          });
+          await EmailOutboxService.enqueueSafe({
+            to: link.email,
+            ...content,
+            template: 'grd_acknowledgment',
+            contractId,
+            metadata: {
+              transmittalId: created.transmittal.id,
+              recipientId: link.recipientId,
+              codigo: created.transmittal.codigo,
+            },
+          });
+        }
+
+        if (contractInfo?.clientId) {
+          const clientReviewers = await prisma.clientMembership.findMany({
+            where: {
+              clientId: contractInfo.clientId,
+              role: { in: ['CLIENT_ADMIN', 'CLIENT_REVIEWER'] },
+            },
+            select: { user: { select: { email: true, nome: true, isClient: true } } },
+          });
+          const documentCodes = snapshotItems.map((item) => item.codigoDocumento);
+          for (const membership of clientReviewers) {
+            const reviewer = membership.user;
+            if (!reviewer?.email || !reviewer.isClient) continue;
+            const content = buildPendingClientApprovalEmail({
+              recipientName: reviewer.nome,
+              contractName,
+              transmittalCode: created.transmittal.codigo,
+              documentCodes,
+              portalUrl: `${appUrl}/portal`,
+            });
+            await EmailOutboxService.enqueueSafe({
+              to: reviewer.email,
+              ...content,
+              template: 'client_pending_approval',
+              contractId,
+              metadata: {
+                transmittalId: created.transmittal.id,
+                codigo: created.transmittal.codigo,
+              },
+            });
+          }
+        }
+
+        sseHub.publishToContract(contractId, 'inbox.updated', {
+          type: 'GRD_EMITTED',
+          transmittalId: created.transmittal.id,
+          codigo: created.transmittal.codigo,
+          recipientCount: created.acknowledgmentLinks.length,
+        });
+
+        await WebhookService.emitEventSafe(contractId, 'grd.emitted', {
+          transmittalId: created.transmittal.id,
+          codigo: created.transmittal.codigo,
+          assunto,
+          proposito,
+          snapshotHash,
+          acknowledgmentDueAt: parsedDueAt ? parsedDueAt.toISOString() : null,
+          recipients: created.transmittal.destinatarios.map((recipient) => ({
+            id: recipient.id,
+            nome: recipient.nome,
+            email: recipient.email,
+            tipo: recipient.tipo,
+          })),
+          items: snapshotItems.map((item) => ({
+            revisionId: item.revisionId,
+            codigoDocumento: item.codigoDocumento,
+            titulo: item.titulo,
+            versionLabel: item.versionLabel,
+          })),
+        });
+      } catch (notificationError) {
+        console.error('[TransmittalController] Falha ao notificar emissão da GRD:', notificationError);
+      }
+
       res.status(202).json({
         message: 'GRD registada com sucesso e enviada para processamento.',
         transmittal: created.transmittal,
@@ -937,6 +1040,7 @@ export class TransmittalController {
             select: {
               id: true,
               nome: true,
+              email: true,
               status: true,
               tokenExpiresAt: true,
               viewedAt: true,
@@ -1042,6 +1146,23 @@ export class TransmittalController {
             });
             return;
           }
+
+          // FASE 4.4: SSE + webhook de saída para acknowledgment público.
+          sseHub.publishToContract(scope.contractId, 'inbox.updated', {
+            type: 'GRD_ACKNOWLEDGED',
+            transmittalId: recipient.transmittalId,
+            codigo: recipient.transmittal.codigo,
+            recipientId: recipient.id,
+          });
+          await WebhookService.emitEventSafe(scope.contractId, 'grd.acknowledged', {
+            transmittalId: recipient.transmittalId,
+            codigo: recipient.transmittal.codigo,
+            recipientId: recipient.id,
+            recipientEmail: recipient.email,
+            acknowledgmentName,
+            acknowledgedAt: now.toISOString(),
+            via: 'PUBLIC_LINK',
+          });
 
           res.status(200).json({
             message: 'Recebimento confirmado com sucesso.',

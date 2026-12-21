@@ -96,12 +96,84 @@
   `ged-frontend/tests/transmittals/grd.test.tsx` (13). Suíte backend 29 arquivos / 263 testes e
   frontend 26 arquivos / 161 testes verdes; cobertura 4.3 backend: 88,52% statements e 88,73% linhas.
 
-### Etapa 4.4 — Portal do cliente, notificações e webhooks (pendente)
-- Caixa de entrada do cliente, revisão e ciência (aprovação/reprovação) no portal.
-- E-mail transacional (provedor conforme DEC-015, fallback Resend) via fila.
-- SSE para atualizações de pendências/GRD.
-- Webhooks de saída com HMAC-SHA256, timestamp + nonce, retry e DLQ.
-- Testes: SSE, assinatura/anti-replay de webhooks, RBAC do portal e vazamento zero de carimbos internos.
+### Etapa 4.4 — Portal do cliente, notificações e webhooks (concluída em 2026-12-21)
+- Schema: enums `EmailOutboxStatus` (`PENDENTE`/`ENVIANDO`/`ENVIADO`/`FALHA`) e
+  `WebhookDeliveryStatus` (`PENDENTE`/`ENTREGUE`/`FALHA`/`DESCARTADO`); models `EmailOutbox`,
+  `OutboundWebhook` e `WebhookDelivery`; migration `20261221120000_fase4_portal_notifications_webhooks`
+  (DDL + RLS; `OutboundWebhook`/`WebhookDelivery` também no isolamento automático da extensão Prisma).
+- Portal do cliente (backend):
+  - `GET /portal/inbox`: caixa de entrada com pendências `CLIENT_APPROVAL` (somente carimbos
+    `CLIENTE`/`PENDENTE`) e `GRD_ACKNOWLEDGMENT` (destinatário com e-mail do ator), resumo
+    `{ pendingApprovals, pendingGrdAcknowledgments }` e flags `canDecide`/`canAcknowledge`
+    (`false` para `CLIENT_VIEWER`). Nunca expõe carimbos `VERIFICACAO`/`APROVACAO`.
+  - `GET /portal/documents/:documentId`: revisão no portal via `DocumentService.findDocumentById`
+    com `{ isClient: true }` (sanitização de carimbos internos) e `clientRole`; documento sem carimbo
+    `CLIENTE` ou de outro cliente retorna `404`.
+  - `POST /portal/approvals/:id/action`: RBAC `CLIENT_ADMIN`/`CLIENT_REVIEWER` (viewer recebe
+    `403 CLIENT_VIEWER_READ_ONLY`), exige carimbo `CLIENTE` pendente (`403 PORTAL_ONLY_CLIENT_STAGE`,
+    `409 APPROVAL_ALREADY_PROCESSED`) e delega à máquina de estados canônica de aprovações
+    (`approval.controller.ts`), incluindo assinatura eletrônica e checklist.
+  - `POST /portal/inbox/grd/:recipientId/acknowledge`: ciência de GRD pelo portal validando
+    `ClientMembership` + papel de decisão + e-mail do destinatário (`403 ACK_RECIPIENT_MISMATCH`),
+    idempotência (`409 ACK_ALREADY_CONFIRMED`), revogação/exposição (`410 ACK_LINK_REVOKED`/
+    `ACK_LINK_EXPIRED` com log `EXPIRED`), log `ACKNOWLEDGED`, auditoria `ACKNOWLEDGE_GRD`, webhook
+    `grd.acknowledged` e SSE.
+  - `GET /portal/events`: stream SSE autenticado por Bearer; `SseHub` em memória assina a conexão
+    com os `contractIds` do ator (calculados a partir de `ClientMembership`), entrega `ready` +
+    heartbeats (`SSE_HEARTBEAT_MS`, padrão 25000 ms) e nunca vaza eventos de outro contrato.
+- E-mail transacional via outbox:
+  - `EmailOutboxService.enqueue`/`enqueueSafe` gravam `EmailOutbox` no contexto de tenant;
+    `processPending` usa `adminPrisma`, claim atômico `PENDENTE → ENVIANDO`, backoff exponencial
+    (`EMAIL_OUTBOX_RETRY_BASE_MS`) e DLQ lógica `FALHA` após `EMAIL_OUTBOX_MAX_ATTEMPTS`.
+  - `MailProvider`: AWS SES (padrão), `ResendMailProvider` como fallback pela mesma interface
+    (`RESEND_API_KEY`, `RESEND_FROM_ADDRESS`/`SES_FROM_ADDRESS`, `RESEND_API_URL`) e `NoopMailProvider`
+    para dev/testes; nenhum e-mail real é enviado em testes.
+  - Templates com escape HTML (`src/lib/mail/emailTemplates.ts`): convite (`buildInvitationEmail`,
+    `invitation.service.ts` migrado para outbox), acknowledgment de GRD e pendência de análise do
+    cliente (enfileirados na emissão da GRD) e decisão do cliente (`client_decision`, enfileirado
+    para o solicitante interno ao decidir).
+- Webhooks de saída:
+  - CRUD `GET/POST/PATCH/DELETE /contracts/:contractId/webhooks` e
+    `POST .../webhooks/:webhookId/rotate-secret` (escrita `GESTOR`/`COORDENADOR`; segredo devolvido
+    apenas na criação/rotação; eventos `grd.emitted`, `grd.acknowledged`, `approval.decided` e
+    wildcard `*`); `GET .../webhooks/:webhookId/deliveries` e
+    `POST .../webhooks/deliveries/:deliveryId/retry`.
+  - Assinatura `sha256=<hex>` = HMAC-SHA256 sobre `${timestamp}.${nonce}.${body}` com headers
+    `x-bramen-event`, `x-bramen-delivery`, `x-bramen-timestamp`, `x-bramen-nonce` e
+    `x-bramen-signature`; `WebhookReplayGuard` rejeita nonce reutilizado; validação de URL bloqueia
+    redes privadas em produção (exceto `WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`).
+  - Entrega com timeout (`WEBHOOK_TIMEOUT_MS`), retry com backoff exponencial
+    (`WEBHOOK_RETRY_BASE_MS`), DLQ lógica `DESCARTADO` após `WEBHOOK_MAX_ATTEMPTS`; dispatch inline
+    desligado em `NODE_ENV=test` (processamento determinístico via `processPendingDeliveries`).
+  - Jobs internos `POST /internal/email-outbox/process` e `POST /internal/webhooks/process`
+    protegidos por `x-internal-secret` (`GED_INTERNAL_SECRET`).
+  - Helpers: `src/lib/webhookSignature.ts`, `src/lib/webhookUrl.ts`, `src/lib/mail/emailTemplates.ts`.
+- Frontend:
+  - `portal.service.ts`: tipos de inbox/documento, decisão via `FormData` (checklist + PDF comentado
+    opcional), ciência de GRD, parser incremental de SSE (`createSseParser`) e stream autenticado via
+    `fetch` com header `Authorization` (EventSource nativo não envia headers customizados).
+  - `usePortalEvents`: conexão SSE com reconexão exponencial (até 30 s) e indicador de tempo real.
+  - `PortalInbox`: caixa de entrada com pendências de análise/GRD, formulário de parecer
+    (aprovar/aprovar com comentários/reprovar, checklist e anexo PDF), confirmação de ciência e
+    modo somente leitura para `CLIENT_VIEWER`.
+  - `PortalHome`: integra caixa de entrada, indicador SSE e links para revisão no portal;
+    `PortalDocumentPage` (`/portal/documentos/:documentId`): revisões e pareceres do cliente sem
+    carimbos internos, com download do arquivo/PDF comentado.
+- Testes: unitários `sseHub.test.ts`, `webhookSignature.test.ts`, `emailTemplates.test.ts`,
+  `webhookController.test.ts`, `portalController.test.ts`, `emailOutbox.test.ts` e
+  `mailProvider.test.ts` (Resend); integração `portal_notifications.test.ts` (11 testes: inbox,
+  RBAC viewer, isolamento cross-tenant, sanitização de carimbos, decisão cliente + outbox, emissão
+  GRD + e-mails, ciência, SSE real via servidor HTTP, negações e caminhos de erro) e
+  `webhooks_outbox.test.ts` (6 testes: CRUD RBAC/isolamento/segredo/URL, entrega HMAC + anti-replay
+  + tamper, retry/backoff/DLQ/retry manual/inativo, outbox retry/DLQ/erro de provider, rotas
+  internas com segredo e falha 500); RLS (`rls_policies`/`rls_runtime`) cobrindo as tabelas novas;
+  frontend `ged-frontend/tests/portal/portal.test.tsx` (13 testes: SSE parser/stream, hook de
+  eventos, inbox/ações/viewer, revisão do documento). Suíte backend 37 arquivos / 316 testes,
+  frontend 27 arquivos / 174 testes e worker 9 testes verdes; cobertura 4.4 backend (statements):
+  `sseHub` 100%, `portal.controller` 97,5%, `portal.service` 93,1%, `internal.routes` 100%,
+  `webhook.controller` 95,9%, `webhook.service` 91,0%, `emailOutbox.service` 100%,
+  `emailTemplates` 100%, `mailProvider` 91,3%, `webhookSignature` 93,8%, `webhookUrl` 86,3% e
+  `approval.controller` 90,9%.
 
 ## 3. Gates locais
 ```powershell

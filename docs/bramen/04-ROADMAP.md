@@ -1,6 +1,6 @@
 # Bramen Docs — Roadmap por Fases
 
-> **Documento vivo.** Última atualização: 2026-12-19.
+> **Documento vivo.** Última atualização: 2026-12-21.
 > Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
 > Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
 
@@ -25,7 +25,7 @@
 | 1 | Núcleo multi-tenant da consultoria | **Concluída** | `feat/fase-1-nucleo-multi-tenant` (mergeada) |
 | 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
-| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Em andamento** (4.1 e 4.2 concluídas) | `feat/fase-4-workflow-grd` |
+| 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Etapas 4.1–4.4 concluídas** (aguardando OK para merge) | `feat/fase-4-workflow-grd` |
 | 5 | Inteligência Bramen (IA) | Não iniciada | — |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
 | 7 | Analytics e Planejamento | Não iniciada | — |
@@ -265,6 +265,24 @@ com manifest e notifica o webhook de conclusão; fila SQS opcional (`AWS_SQS_TRA
 frontend com editor de destinatários, links de acknowledgment, detalhe com snapshot/log e página pública
 `/grd/confirmar/:token`; testes backend 29 arquivos / 263 testes, frontend 26 arquivos / 161 testes e
 worker 9 testes verdes; cobertura 4.3 backend: 88,52% statements e 88,73% linhas.
+
+Etapa 4.4 concluída (Portal do cliente, notificações e webhooks, DEC-029): caixa de entrada do portal
+(`GET /portal/inbox`) com pendências `CLIENT_APPROVAL` e `GRD_ACKNOWLEDGMENT`, revisão de documento
+sanitizada (`GET /portal/documents/:documentId`), decisão do cliente com RBAC `CLIENT_ADMIN`/
+`CLIENT_REVIEWER` e somente leitura para `CLIENT_VIEWER` (`POST /portal/approvals/:id/action`), ciência
+de GRD pelo portal (`POST /portal/inbox/grd/:recipientId/acknowledge` com validação de vínculo/e-mail,
+expiração/revogação, log, auditoria, webhook e SSE); e-mail transacional via outbox (`EmailOutbox` com
+retry exponencial e DLQ lógica, provedores SES/Resend/Noop e templates escapados) integrado a convites,
+emissão de GRD e decisões; SSE autenticado (`GET /portal/events`, `SseHub` por contratos do cliente,
+heartbeat e reconexão no frontend); webhooks de saída (`OutboundWebhook`/`WebhookDelivery`, HMAC-SHA256
+com timestamp + nonce, anti-replay, bloqueio SSRF, retry/backoff/DLQ e retry manual) e jobs internos
+protegidos por segredo; migration `20261221120000_fase4_portal_notifications_webhooks` (DDL + RLS);
+frontend com `PortalInbox`, `PortalHome` em tempo real e `PortalDocumentPage` (`/portal/documentos/:id`);
+testes backend 37 arquivos / 316 testes, frontend 27 arquivos / 174 testes e worker 9 testes verdes;
+cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (novos: 100% `sseHub` e
+`emailTemplates`, 95,9% `webhook.controller`, 93,8% `webhookSignature`, 91,3% `mailProvider`, 91,0%
+`webhook.service`, 86,3% `webhookUrl`; portal: 97,5% `portal.controller` e 93,1% `portal.service`).
+Aguardando OK do usuário para merge da Fase 4 na `main`.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

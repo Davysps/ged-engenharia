@@ -141,6 +141,24 @@ enum SuitabilityCode {
   S7
 }
 
+// FASE 4.4 — fila transacional de e-mails (outbox)
+enum EmailOutboxStatus {
+  PENDENTE
+  ENVIANDO
+  ENVIADO
+  FALHA
+  CANCELADO
+}
+
+// FASE 4.4 — entregas de webhooks de saída (retry/DLQ)
+enum WebhookDeliveryStatus {
+  PENDENTE
+  ENVIANDO
+  ENTREGUE
+  FALHA
+  DESCARTADO
+}
+
 // --- MODELS ---
 
 // ADR-009: Organização Assinante (Raiz do Tenant SaaS)
@@ -157,6 +175,7 @@ model Organization {
   memberships  OrganizationMembership[]
   invitations  OrganizationInvitation[]
   clients      Client[]
+  emailOutbox  EmailOutbox[]
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
 }
@@ -328,6 +347,11 @@ model Contract {
   // Relação Épico 12: Trilha de Auditoria
   auditLogs AuditLog[]
 
+  // FASE 4.4: fila de e-mails e webhooks de saída
+  emailOutbox       EmailOutbox[]
+  webhooks          OutboundWebhook[]
+  webhookDeliveries WebhookDelivery[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -483,6 +507,9 @@ model User {
 
   // FASE 4.1: Templates de workflow criados pelo usuário
   createdWorkflowTemplates WorkflowTemplate[] @relation("UserCreatedWorkflowTemplates")
+
+  // FASE 4.4: webhooks de saída criados pelo usuário
+  createdWebhooks OutboundWebhook[] @relation("UserCreatedWebhooks")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -861,4 +888,95 @@ model DocumentLink {
   @@unique([sourceDocId, targetDocId])
   @@index([sourceDocId])
   @@index([targetDocId])
+}
+
+// FASE 4.4: fila transacional de e-mails (outbox). O envio real é feito por
+// um processador (worker/rota interna) que consome os itens PENDENTE com
+// retry e backoff; falhas permanecem em FALHA (DLQ) para inspeção/reenvio.
+model EmailOutbox {
+  id             Int               @id @default(autoincrement())
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  organizationId Int?
+  contract       Contract?         @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  contractId     Int?
+
+  toEmail   String @db.VarChar(320)
+  subject   String
+  textBody  String @db.Text
+  htmlBody  String @db.Text
+  template  String @db.VarChar(80)
+
+  status        EmailOutboxStatus @default(PENDENTE)
+  attempts      Int               @default(0)
+  maxAttempts   Int               @default(5)
+  lastError     String?           @db.Text
+  nextAttemptAt DateTime          @default(now())
+  sentAt        DateTime?
+  provider      String?           @db.VarChar(40)
+  metadata      Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@index([contractId])
+  @@index([organizationId])
+  @@index([template])
+}
+
+// FASE 4.4: webhook de saída configurado por contrato. O segredo é usado para
+// assinar HMAC-SHA256 (timestamp + nonce + corpo) e nunca é devolvido em leitura.
+model OutboundWebhook {
+  id          Int      @id @default(autoincrement())
+  contract    Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId  Int
+  nome        String   @db.VarChar(150)
+  url         String   @db.VarChar(1000)
+  secret      String   @db.VarChar(128)
+  events      String[]
+  description String?  @db.Text
+  isActive    Boolean  @default(true)
+
+  createdBy   User @relation("UserCreatedWebhooks", fields: [createdById], references: [id], onDelete: Restrict)
+  createdById Int
+
+  rotatedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  deliveries WebhookDelivery[]
+
+  @@index([contractId])
+  @@index([contractId, isActive])
+}
+
+// FASE 4.4: entrega de um evento de webhook com tentativas, backoff e DLQ.
+model WebhookDelivery {
+  id         Int             @id @default(autoincrement())
+  webhook    OutboundWebhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  webhookId  Int
+  contract   Contract        @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId Int
+
+  deliveryId String @unique @db.VarChar(64)
+  event      String @db.VarChar(100)
+  payload    Json
+  nonce      String @db.VarChar(64)
+
+  status         WebhookDeliveryStatus @default(PENDENTE)
+  attempts       Int                   @default(0)
+  maxAttempts    Int                   @default(5)
+  lastStatusCode Int?
+  lastError      String?               @db.Text
+  nextRetryAt    DateTime?
+  deliveredAt    DateTime?
+  deadLetteredAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([contractId])
+  @@index([webhookId])
+  @@index([status, nextRetryAt])
+  @@index([event])
 }
