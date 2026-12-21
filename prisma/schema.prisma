@@ -91,6 +91,19 @@ enum TransmittalStatus {
   ERRO // Falha no processamento pelo worker
 }
 
+// FASE 4.3 - GRD 2.0: múltiplos destinatários e acknowledgment por link
+enum TransmittalRecipientType {
+  INTERNO
+  EXTERNO
+}
+
+enum TransmittalRecipientStatus {
+  PENDENTE
+  CONFIRMADO
+  EXPIRADO
+  REVOGADO
+}
+
 // NOVO: ÉPICO 5 - Controlo de estado do OCR
 enum DocumentOcrStatus {
   PENDING
@@ -452,6 +465,9 @@ model User {
   // Relação Épico 4
   createdTransmittals Transmittal[] @relation("UserCreatedTransmittals")
 
+  // FASE 4.3: logs de distribuição/acknowledgment de GRD
+  transmittalDistributionLogs TransmittalDistributionLog[] @relation("UserTransmittalLogs")
+
   // Relação Épico 9: Apontamento de Horas (Timesheet)
   timeLogs TimeLog[]
 
@@ -597,6 +613,8 @@ model Revision {
 
   // Relação Épico 4
   transmittalItems TransmittalItem[]
+  // FASE 4.3: itens de GRD que declaram esta revisão como substituída
+  supersededByTransmittalItems TransmittalItem[] @relation("SupersededRevision")
 }
 
 model ApprovalWorkflow {
@@ -645,7 +663,7 @@ model Transmittal {
   contractId Int
   codigo     String
 
-  destinatario String? @db.VarChar(100) // Para quem vai a GRD
+  destinatario String? @db.VarChar(100) // Legado: Para quem vai a GRD (1 destinatário)
   proposito    String  @default("PARA_CONHECIMENTO") // Motivo da Emissão
 
   assunto  String
@@ -656,16 +674,27 @@ model Transmittal {
   zipUrl     String?
   pdfCapaUrl String?
 
+  // FASE 4.3: snapshot imutável do lote (hash canônico dos itens), prazo de
+  // acknowledgment e relação de substituição entre GRDs.
+  snapshotHash            String?
+  acknowledgmentDueAt     DateTime?
+  supersedesTransmittalId Int?
+  supersedesTransmittal   Transmittal?  @relation("TransmittalSupersedes", fields: [supersedesTransmittalId], references: [id], onDelete: SetNull)
+  supersededByTransmittals Transmittal[] @relation("TransmittalSupersedes")
+
   createdBy   User @relation("UserCreatedTransmittals", fields: [createdById], references: [id])
   createdById Int
 
   items TransmittalItem[]
+  destinatarios TransmittalRecipient[]
+  distributionLogs TransmittalDistributionLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([contractId, codigo])
   @@index([status])
+  @@index([supersedesTransmittalId])
 }
 
 model TransmittalItem {
@@ -676,7 +705,82 @@ model TransmittalItem {
   revision   Revision @relation(fields: [revisionId], references: [id])
   revisionId Int
 
+  // FASE 4.3: revisão anterior substituída por este item (opcional).
+  supersededRevision   Revision? @relation("SupersededRevision", fields: [supersededRevisionId], references: [id], onDelete: SetNull)
+  supersededRevisionId Int?
+
+  // FASE 4.3: snapshot imutável da revisão/documento no momento da emissão.
+  // Colunas nullable para compatibilidade com GRDs legadas; novas GRDs sempre
+  // preenchem todos os campos a partir da revisão aprovada.
+  codigoDocumento  String?
+  titulo           String?
+  disciplina       String?
+  versionLabel     String?
+  filePath         String?
+  fileHash         String?
+  format           DocumentFormat?
+  informationState InformationState?
+  suitabilityCode  SuitabilityCode?
+  originalFileName String?
+  pageCount        Int?
+  snapshotAt       DateTime?
+
   @@unique([transmittalId, revisionId])
+  @@index([supersededRevisionId])
+}
+
+// FASE 4.3: destinatários de uma GRD (internos/externos) e acknowledgment
+// por link sem login. O token em si nunca é armazenado — apenas o SHA-256.
+model TransmittalRecipient {
+  id            Int         @id @default(autoincrement())
+  transmittal   Transmittal @relation(fields: [transmittalId], references: [id], onDelete: Cascade)
+  transmittalId Int
+
+  nome       String  @db.VarChar(150)
+  email      String? @db.VarChar(200)
+  organizacao String? @db.VarChar(150)
+  tipo       TransmittalRecipientType @default(EXTERNO)
+
+  status          TransmittalRecipientStatus @default(PENDENTE)
+  tokenHash       String?  @unique
+  tokenExpiresAt  DateTime?
+  viewedAt        DateTime?
+  acknowledgedAt  DateTime?
+  acknowledgmentName String? @db.VarChar(150)
+  acknowledgmentIp   String? @db.VarChar(64)
+  acknowledgmentNote String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  distributionLogs TransmittalDistributionLog[]
+
+  @@index([transmittalId])
+  @@index([status])
+}
+
+// FASE 4.3: log imutável de distribuição (criação, visualização,
+// acknowledgment, processamento do worker, substituição).
+model TransmittalDistributionLog {
+  id            Int         @id @default(autoincrement())
+  transmittal   Transmittal @relation(fields: [transmittalId], references: [id], onDelete: Cascade)
+  transmittalId Int
+
+  recipient   TransmittalRecipient? @relation(fields: [recipientId], references: [id], onDelete: SetNull)
+  recipientId Int?
+
+  action    String
+  details   Json?
+  ipAddress String? @db.VarChar(64)
+
+  user   User? @relation("UserTransmittalLogs", fields: [userId], references: [id], onDelete: SetNull)
+  userId Int?
+
+  createdAt DateTime @default(now())
+
+  @@index([transmittalId])
+  @@index([recipientId])
+  @@index([action])
 }
 
 // ÉPICO 7: Módulo de Planejamento e Coordenação — Pacotes de Trabalho

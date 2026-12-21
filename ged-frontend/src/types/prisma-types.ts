@@ -39,3 +39,7 @@ export type Discipline =
   | 'OUTRO';
 
 export type TransmittalStatus = 'EM_PROCESSAMENTO' | 'CONCLUIDO' | 'ERRO';
+
+// Fase 4.3 — GRD 2.0
+export type TransmittalRecipientType = 'INTERNO' | 'EXTERNO';
+export type TransmittalRecipientStatus = 'PENDENTE' | 'CONFIRMADO' | 'EXPIRADO' | 'REVOGADO';

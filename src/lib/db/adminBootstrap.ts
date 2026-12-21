@@ -100,6 +100,38 @@ export async function resolveTransmittalScope(transmittalId: number): Promise<Co
   };
 }
 
+export interface TransmittalRecipientScope extends ContractScope {
+  transmittalId: number;
+  recipientId: number;
+}
+
+/** Resolve o escopo de tenant de um link público de acknowledgment de GRD. */
+export async function resolveTransmittalRecipientScope(
+  tokenHash: string
+): Promise<TransmittalRecipientScope | null> {
+  if (!tokenHash) return null;
+  const recipient = await adminPrisma.transmittalRecipient.findUnique({
+    where: { tokenHash },
+    select: {
+      id: true,
+      transmittalId: true,
+      transmittal: {
+        select: {
+          contractId: true,
+          contract: { select: { client: { select: { organizationId: true } } } },
+        },
+      },
+    },
+  });
+  if (!recipient) return null;
+  return {
+    recipientId: recipient.id,
+    transmittalId: recipient.transmittalId,
+    contractId: recipient.transmittal.contractId,
+    organizationId: recipient.transmittal.contract.client.organizationId,
+  };
+}
+
 export async function resolveTimeLogScope(timeLogId: number): Promise<TimeLogScope | null> {
   if (!Number.isInteger(timeLogId) || timeLogId <= 0) return null;
   const timeLog = await adminPrisma.timeLog.findUnique({

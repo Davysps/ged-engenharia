@@ -25,6 +25,7 @@ const ROLE_PASSWORD = randomBytes(16).toString('hex'); // 32 hex chars, URL-safe
 
 const MIGRATION_SQL = resolve(process.cwd(), 'prisma/migrations/20261215130000_rls_tenant_isolation/migration.sql');
 const FASE3_RLS_MIGRATION_SQL = resolve(process.cwd(), 'prisma/migrations/20261216090000_fase3_rls_document_types/migration.sql');
+const GRD_V2_RLS_MIGRATION_SQL = resolve(process.cwd(), 'prisma/migrations/20261220140000_fase4_grd_v2/migration.sql');
 
 // Variáveis declaradas no escopo do describe para acesso nos testes
 let suffix: string;
@@ -48,6 +49,7 @@ async function ensurePolicyFromMigration(filePath: string, table: string): Promi
 async function ensureRlsPoliciesApplied(): Promise<void> {
   await ensurePolicyFromMigration(MIGRATION_SQL, 'Document');
   await ensurePolicyFromMigration(FASE3_RLS_MIGRATION_SQL, 'DocumentType');
+  await ensurePolicyFromMigration(GRD_V2_RLS_MIGRATION_SQL, 'TransmittalRecipient');
 }
 
 async function provisionRuntimeRole(): Promise<void> {

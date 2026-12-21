@@ -36,6 +36,7 @@ export async function purgeOrganizationsBySlugPrefix(prefix: string): Promise<vo
       await prisma.$executeRaw`DELETE FROM "AuditLog" WHERE "contractId" IN (${Prisma.join(contractIds)})`;
       await prisma.contractMembership.deleteMany({ where: { contractId: { in: contractIds } } });
       // Transmittals/GRDs têm FK RESTRICT com Contract e itens com Revision.
+      // Destinatários e logs de distribuição caem por ON DELETE CASCADE.
       await prisma.transmittal.deleteMany({ where: { contractId: { in: contractIds } } });
       // WorkflowTemplate has RESTRICT FK to Contract/User (stages cascade on delete)
       await prisma.workflowTemplate.deleteMany({ where: { contractId: { in: contractIds } } });

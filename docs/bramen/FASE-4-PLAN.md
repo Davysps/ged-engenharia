@@ -51,13 +51,50 @@
   (inclui cross-tenant, papel exigido, checklist inválido/incompleto e fluxo legado sem template) e
   `ged-frontend/tests/documents/review.test.tsx`.
 
-### Etapa 4.3 — GRD 2.0 (pendente)
-- Múltiplos destinatários (internos/externos) por GRD.
-- Propósito da emissão (`PARA_APROVACAO`, `PARA_CONHECIMENTO`, etc.) e substituídos.
-- Snapshot imutável da revisão/documento no momento da emissão.
-- Acknowledgment por link sem login (token com expiração) e log de distribuição.
-- Worker: capa PDF + ZIP com snapshot; webhook de conclusão.
-- Testes: integração de emissão/snapshot/acknowledgment + negativos de tenant/replay.
+### Etapa 4.3 — GRD 2.0 (concluída em 2026-12-20)
+- Schema: enums `TransmittalRecipientType` (`INTERNO`/`EXTERNO`) e `TransmittalRecipientStatus`
+  (`PENDENTE`/`CONFIRMADO`/`EXPIRADO`/`REVOGADO`); models `TransmittalRecipient` e
+  `TransmittalDistributionLog`; campos em `Transmittal` (`snapshotHash`, `acknowledgmentDueAt`,
+  `supersedesTransmittalId` self-relation) e snapshot imutável em `TransmittalItem`
+  (`codigoDocumento`, `titulo`, `disciplina`, `versionLabel`, `filePath`, `fileHash`, `format`,
+  `informationState`, `suitabilityCode`, `originalFileName`, `pageCount`, `snapshotAt`,
+  `supersededRevisionId`).
+- Migration `20261220140000_fase4_grd_v2` (DDL + RLS `tenant_isolation` herdada do `Transmittal`
+  pai para as duas tabelas novas).
+- Backend:
+  - `POST /contracts/:contractId/transmittals`: múltiplos destinatários (`destinatarios`),
+    `supersededRevisions`, `supersedesTransmittalId`, `acknowledgmentDueAt` (TTL padrão de 30 dias,
+    `GRD_ACK_TTL_DAYS` 1..365), snapshot canônico + `snapshotHash` SHA-256, logs `CREATED`/`SUPERSEDED`,
+    auditoria `EMIT_GRD` e enfileiramento opcional na fila SQS `AWS_SQS_TRANSMITTAL_QUEUE_URL`
+    (payload com snapshot e destinatários). Compatibilidade legada com `destinatario` preservada.
+  - `GET /contracts/:contractId/transmittals` e `GET .../transmittals/:transmittalId`: listagem com
+    resumo de destinatários e detalhe com snapshot, destinatários, substituições e log de distribuição.
+  - `GET /contracts/:contractId/transmittals/approved-revisions`: revisão mais recente aprovada por
+    documento (ordenação determinística) com `previousRevisions` para seleção de substituídos.
+  - Rotas públicas sem login `GET/POST /public/transmittals/ack/:token` (token opaco de uso único,
+    persistido apenas como SHA-256; preview 404/410, registro único de `VIEWED`, expiração marca
+    `EXPIRADO` + log `EXPIRED`, confirmação grava nome/observação/IP e log `ACKNOWLEDGED`; replay
+    devolve 409 com o acknowledgment original).
+  - `PATCH /webhooks/transmittals/:transmittalId/complete`: webhook do worker com logs
+    `WORKER_COMPLETED`/`WORKER_FAILED`.
+  - Helpers: `src/lib/transmittalSnapshot.ts`, `resolveTransmittalRecipientScope` em
+    `src/lib/db/adminBootstrap.ts` e `sendToTransmittalQueue` em `src/services/sqs.service.ts`.
+- Worker: `ged-worker-python/transmittal_worker.py` gera capa PDF (reportlab) e pacote ZIP
+  determinístico (capa + PDFs + `manifest.json`), publica em S3 (`grd/{contractId}/{codigo}/...`) e
+  notifica o webhook; consome SQS quando configurado.
+- Frontend:
+  - `EmitirGrdModal` e `TransmittalDashboard`: múltiplos destinatários (`RecipientEditor`), seleção de
+    revisões substituídas, GRD substituída, prazo de acknowledgment, painel de links de acknowledgment
+    de uso único (`AcknowledgmentLinksPanel`) e detalhe/histórico com snapshot, destinatários, log de
+    distribuição e indicadores de substituição (`GrdDetailPanel`, `lib/grd.ts`).
+  - Página pública `/grd/confirmar/:token` (`AcknowledgmentPage`) com preview da GRD, confirmação por
+    nome/observação e estados de erro/sucesso.
+- Testes: `tests/unit/transmittalSnapshot.test.ts` (6), `tests/integration/grd_v2.test.ts` (5:
+  emissão/snapshot/substituição/auditoria, webhook, acknowledgment público/replay/expiração/revogação,
+  isolamento/RBAC e validações), RLS (`rls_policies`/`rls_runtime` cobrindo as tabelas novas),
+  `ged-worker-python/tests/test_transmittal_worker.py` (9) e
+  `ged-frontend/tests/transmittals/grd.test.tsx` (13). Suíte backend 29 arquivos / 263 testes e
+  frontend 26 arquivos / 161 testes verdes; cobertura 4.3 backend: 88,52% statements e 88,73% linhas.
 
 ### Etapa 4.4 — Portal do cliente, notificações e webhooks (pendente)
 - Caixa de entrada do cliente, revisão e ciência (aprovação/reprovação) no portal.

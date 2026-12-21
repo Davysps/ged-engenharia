@@ -12,6 +12,7 @@ import { DocumentList } from './features/documents/components/DocumentList';
 import { DocumentDetail } from './features/documents/components/DocumentDetail';
 import { ApprovalDashboard } from './features/documents/components/ApprovalDashboard';
 import { TransmittalDashboard } from './features/transmittals/components/TransmittalDashboard';
+import { AcknowledgmentPage } from './features/transmittals/pages/AcknowledgmentPage';
 import { DashboardOperacional } from './features/dashboard/components/DashboardOperacional';
 import { ManagementHome } from './features/audit/pages/ManagementHome';
 import { PlanningHome } from './features/planning/pages/PlanningHome';
@@ -57,6 +58,8 @@ function AppRoutes() {
       <Route path="/esqueci-senha" element={<ForgotPasswordPage />} />
       <Route path="/redefinir-senha/:token" element={<ResetPasswordPage />} />
       <Route path="/convite/:token" element={<AcceptInvitationPage />} />
+      {/* Fase 4.3: acknowledgment público de GRD por link de uso único (sem login) */}
+      <Route path="/grd/confirmar/:token" element={<AcknowledgmentPage />} />
 
       <Route 
         path="/dashboard" 

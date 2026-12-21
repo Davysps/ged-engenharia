@@ -255,6 +255,17 @@ timestamp; testes unitários e de integração (incluindo cross-tenant) verdes; 
 / 252 testes e frontend 25 arquivos / 148 testes; cobertura 4.2: 100% linhas nos helpers
 `approvalChecklist`/`approvalSignature` e em `review.ts`/`ReviewChecklist`.
 
+Etapa 4.3 concluída (GRD 2.0, DEC-028): múltiplos destinatários internos/externos e substituição de
+revisões/GRD (`TransmittalRecipient`, `TransmittalDistributionLog`, snapshot imutável em
+`TransmittalItem` + `snapshotHash`, migration `20261220140000_fase4_grd_v2` com RLS herdada do
+`Transmittal`); acknowledgment público por link de uso único sem login (`/public/transmittals/ack/:token`,
+token persistido só como SHA-256, TTL padrão 30 dias, preview/confirmação/replay/expiração/revogação e
+log de distribuição); worker Python `transmittal_worker.py` gera capa PDF (reportlab) + ZIP determinístico
+com manifest e notifica o webhook de conclusão; fila SQS opcional (`AWS_SQS_TRANSMITTAL_QUEUE_URL`);
+frontend com editor de destinatários, links de acknowledgment, detalhe com snapshot/log e página pública
+`/grd/confirmar/:token`; testes backend 29 arquivos / 263 testes, frontend 26 arquivos / 161 testes e
+worker 9 testes verdes; cobertura 4.3 backend: 88,52% statements e 88,73% linhas.
+
 ## 4. Como retomar o contexto em uma nova sessão
 
 1. Leia `AGENTS.md` e este roadmap.

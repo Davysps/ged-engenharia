@@ -339,6 +339,40 @@
   as linhas); `GET /approvals` passa a expor `checklist`, `dueAt` e `requiredRole`; helpers puros novos
   `src/lib/approvalChecklist.ts`, `src/lib/approvalSignature.ts` e `ged-frontend/.../lib/review.ts`.
 
+## DEC-028 — GRD 2.0: snapshot imutável, múltiplos destinatários e acknowledgment público (Fase 4.3)
+- **Data:** 2026-12-20
+- **Status:** aceita
+- **Decisão:**
+  1. **Destinatários e distribuição:** `TransmittalRecipient` (nome, e-mail/organização opcionais,
+     tipo `INTERNO`/`EXTERNO`, status `PENDENTE`/`CONFIRMADO`/`EXPIRADO`/`REVOGADO`, token apenas como
+     hash SHA-256, expiração, visualização/acknowledgment com nome, observação e IP) e
+     `TransmittalDistributionLog` (ações `CREATED`, `VIEWED`, `ACKNOWLEDGED`, `EXPIRED`, `SUPERSEDED`,
+     `WORKER_COMPLETED`, `WORKER_FAILED`). Payload legado com `destinatario` único continua aceito.
+  2. **Snapshot imutável:** na emissão cada `TransmittalItem` copia os metadados da revisão/documento
+     (`codigoDocumento`, `titulo`, `disciplina`, `versionLabel`, `filePath`, `fileHash`, `format`,
+     `informationState`, `suitabilityCode`, `originalFileName`, `pageCount`, `snapshotAt`) e a GRD grava
+     `snapshotHash` SHA-256 de um payload JSON canônico. `supersededRevisions` registra o par
+     revisão nova → substituída e `supersedesTransmittalId` encadeia GRDs (log `SUPERSEDED`).
+  3. **Acknowledgment por link sem login:** token opaco aleatório devolvido só na criação; banco guarda
+     SHA-256. TTL padrão de 30 dias (`GRD_ACK_TTL_DAYS`, 1..365) ou `acknowledgmentDueAt` futuro.
+     `GET /public/transmittals/ack/:token` valida, registra `VIEWED` uma única vez, marca `EXPIRADO` +
+     log `EXPIRED` e responde 404/410; `POST` idem com confirmação (nome obrigatório, observação
+     opcional, IP, log `ACKNOWLEDGED`), replay devolve 409 com o acknowledgment original.
+  4. **Worker e fila:** `POST` enfileira opcionalmente na fila SQS `AWS_SQS_TRANSMITTAL_QUEUE_URL`
+     (ausência apenas emite warning); `ged-worker-python/transmittal_worker.py` gera capa PDF + ZIP
+     determinístico com `manifest.json`, publica em S3 e notifica
+     `PATCH /webhooks/transmittals/:id/complete` (logs de conclusão/falha).
+  5. **Isolamento:** `TransmittalRecipient` e `TransmittalDistributionLog` recebem RLS herdada do
+     `Transmittal` pai (`EXISTS`); rotas públicas resolvem o escopo exclusivamente pelo hash do token
+     via `adminBootstrap` estreito antes de operar sob `runWithTenant`.
+- **Racional:** snapshot imutável garante que a GRD emitida reflita exatamente o que foi distribuído,
+  mesmo após correções/revisões posteriores; acknowledgment por token sem login elimina atrito para
+  clientes externos mantendo trilha auditável (token hash, IP, timestamp) e isolamento multi-tenant.
+- **Consequência:** migration `20261220140000_fase4_grd_v2` com DDL + RLS para as duas tabelas novas;
+  `xlsx` não envolvido; worker Python passa a depender de `reportlab`/`boto3`/`requests` para a GRD;
+  frontend ganha rota pública `/grd/confirmar/:token` e componentes `RecipientEditor`,
+  `AcknowledgmentLinksPanel`, `GrdDetailPanel` e `lib/grd.ts`.
+
 ---
 
 ## Decisões abertas (resolver antes da fase indicada)
