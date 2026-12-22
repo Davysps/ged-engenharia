@@ -574,6 +574,80 @@
 
 ---
 
+## DEC-033 — Inteligência documental: MDR, resumo de diferenças, pré-flight de GRD, consolidação de comentários e copilot do portfólio
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 5.4 adiciona cinco recursos assistivos sobre dados reais e tenant-scoped do
+  contrato, todos passando pelo gateway (`AiService.complete`, herdam flag/orçamento/log/degradação
+  da DEC-030), sem novas tabelas ou migrations:
+  1. **Lib pura (`src/lib/ai/insights.ts`):** diff de linhas determinístico (`computeLineDiff` com
+     LCS até 250 000 células, fallback prefixo/sufixo, entrada limitada a 2000 linhas, saída limitada
+     por `AI_DIFF_MAX_LINES` padrão 400 / `AI_DIFF_MAX_CHARS` padrão 12000 com clamp), estatísticas
+     e snapshot do MDR (`buildMdrStats`, limite `AI_MDR_MAX_DOCUMENTS` padrão 300, clamp 1..1000),
+     checks determinísticos do pré-flight de GRD (`runGrdPreflightChecks`), prompts/JSON Schemas e
+     parsers tolerantes que descartam alucinações (códigos de documento fora do snapshot no MDR,
+     `approvalId` desconhecidos na consolidação de comentários, citações inválidas no RAG) e
+     erros tipados (`AiInsightsError`, `AiInsightsInvalidResponseError` 502,
+     `AiCopilotUnsupportedQueryError` 422, `AiCopilotInvalidQueryError` 422,
+     `AiCopilotForbiddenQueryError` 403).
+  2. **MDR inteligente:** `POST /contracts/:contractId/ai/mdr/analysis` (papéis internos
+     `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`; feature `mdr.analyze`) monta o snapshot
+     determinístico do contrato (documentos, revisão atual, último carimbo e pendências), calcula
+     estatísticas e pede parecer `{summary, issues, recommendations}`; issues com código fora do
+     snapshot são descartadas e contadas em `ignoredIssues`. Contrato sem documentos →
+     `422 AI_MDR_NO_DOCUMENTS` sem chamar o modelo. Auditoria `AI_MDR_ANALYZED`.
+  3. **Resumo de diferenças:** `POST /contracts/:contractId/ai/revisions/diff-summary`
+     (`{ baseRevisionId, targetRevisionId }`, papéis internos; feature `diff.summary`) exige revisões
+     distintas do mesmo documento e com `extractedText` (`404 AI_DIFF_REVISION_NOT_FOUND`,
+     `422 AI_DIFF_DIFFERENT_DOCUMENT`, `422 AI_DIFF_NO_TEXT`); o diff é calculado no servidor e o
+     modelo apenas resume as linhas alteradas em `{summary, changes[{type, description}]}` (tipos
+     normalizados para `ADDED`/`REMOVED`/`MODIFIED`/`IMPACT`, máximo 20). Auditoria
+     `AI_DIFF_SUMMARIZED`.
+  4. **Pré-flight de GRD:** `POST /contracts/:contractId/ai/grds/preflight` (papéis internos; feature
+     `grd.preflight`) reproduz as travas do gatekeeper real de emissão em checks determinísticos
+     (`REVISION_NOT_FOUND`, `REVISION_NOT_APPROVED` erro; `PENDING_APPROVAL`, `NO_OCR_TEXT`,
+     `REVISION_ALREADY_EMITTED`, `DUPLICATE_REVISION`, `SUPERSEDED_TRANSMITTAL_NOT_FOUND`,
+     `TRANSMITTAL_ALREADY_SUPERSEDED`, `SUPERSEDED_PAIR_INVALID`, `SUPERSEDED_SELF`,
+     `SUPERSEDED_REVISION_NOT_FOUND`, `SUPERSEDED_DOCUMENT_MISMATCH`, `INVALID_DUE_AT`,
+     `NO_RECIPIENTS`), e a IA gera apenas parecer/recomendações. `ready` é sempre `errorCount === 0`
+     calculado no servidor, nunca derivado do modelo; revisões/GRDs de outro contrato são tratados
+     como inexistentes (`REVISION_NOT_FOUND`/`SUPERSEDED_TRANSMITTAL_NOT_FOUND`) e nunca vão ao
+     prompt. Auditoria `AI_GRD_PREFLIGHT`.
+  5. **Consolidação de comentários:** `POST /contracts/:contractId/ai/revisions/comments/consolidate`
+     (`{ revisionId }`, papéis internos; feature `comments.consolidate`) envia até 50 carimbos com
+     comentário (cada um truncado em 4000 caracteres) da revisão no contrato atual, com estágio,
+     status, revisor e data, e recebe grupos `{theme, summary, actionItems, approvalIds}`; citações
+     de `approvalId` desconhecidos são descartadas e grupos sem citação válida são removidos
+     (`ignoredCitations`). Revisão de outro contrato → `404 AI_COMMENTS_REVISION_NOT_FOUND`; sem
+     comentários → `422 AI_COMMENTS_NO_COMMENTS`. Auditoria `AI_COMMENTS_CONSOLIDATED`.
+  6. **Copilot do portfólio:** `POST /contracts/:contractId/ai/copilot/query` (`{ question }`,
+     qualquer membro do contrato; feature `copilot.classify`) usa catálogo fechado de intents
+     (`portfolio.overview`, `approvals.pending`, `grds.pending_ack`, `documents.status_summary`) com
+     parâmetros validados por Zod strict (sem SQL livre, `intent: unsupported` →
+     `422 AI_COPILOT_UNSUPPORTED_QUERY`). O modelo só classifica a pergunta; os dados são consultados
+     no servidor exclusivamente nos contratos em que o usuário tem `ContractMembership` dentro da
+     organização do contrato da rota (RLS reforça); `contractId` fora desse conjunto →
+     `403 AI_COPILOT_FORBIDDEN` sem consultar dados. Resposta textual é montada de forma
+     determinística (`buildCopilotAnswer`). Auditoria `AI_COPILOT_QUERIED`.
+  7. **Evals e meta de acurácia:** documentadas em `docs/bramen/EVALS-IA.md` (conjunto dourado por
+     tarefa, métricas, metas mínimas e procedimento de execução/regressão); os testes automatizados
+     cobrem o contrato determinístico de cada recurso e o não-vazamento cross-tenant.
+- **Racional:** separar o cálculo determinístico (diff, estatísticas, checks de gatekeeper, consultas
+  SQL, resposta textual) da inferência do modelo reduz alucinação e mantém a decisão final no
+  servidor; o copilot com catálogo fechado elimina superfície de injeção de SQL e de acesso
+  cross-tenant; a consolidação e o pré-flight dão ganho operacional sem alterar estados por si só.
+- **Consequência:** novos arquivos `src/lib/ai/insights.ts`, `src/modules/ai/aiInsights.service.ts`,
+  `src/modules/ai/aiInsights.controller.ts`, schemas/rotas em `src/modules/ai/ai.schemas.ts` e
+  `ai.routes.ts`, erros mapeados em `handleAiError`; novas envs `AI_MDR_MAX_DOCUMENTS`,
+  `AI_DIFF_MAX_LINES` e `AI_DIFF_MAX_CHARS`; nenhuma tabela/migration nova; testes unitários
+  `aiInsights.test.ts`/`aiInsightsController.test.ts` e integração `ai_insights.test.ts` (servidor
+  Gemini local real, RBAC, cross-tenant em todas as rotas, catálogo do copilot, degradação sem chave
+  e orçamento); suíte backend passa a 49 arquivos / 391 testes; cobertura 5.4: 97,6% statements e
+  98,9% linhas nos arquivos novos/alterados; `docs/bramen/EVALS-IA.md` publicado como evidência do
+  gate.
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |

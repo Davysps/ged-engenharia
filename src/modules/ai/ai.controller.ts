@@ -15,6 +15,7 @@ import {
 } from './aiExtraction.service';
 import { AiExtractionError } from '../../lib/ai/extraction';
 import { AiSemanticError } from '../../lib/ai/semantic';
+import { AiInsightsError } from '../../lib/ai/insights';
 import { AiProviderNotConfiguredError, AiProviderRequestError } from '../../lib/ai/types';
 import { listAiUsageQuerySchema, updateAiSettingsSchema } from './ai.schemas';
 
@@ -91,6 +92,10 @@ export function handleAiError(res: Response, error: unknown): void {
     return;
   }
   if (error instanceof AiSemanticError) {
+    res.status(error.status).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof AiInsightsError) {
     res.status(error.status).json({ error: error.message, code: error.code });
     return;
   }

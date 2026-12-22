@@ -13,6 +13,13 @@ import {
   indexAiRevision,
   searchAiSemantic,
 } from './aiSemantic.controller';
+import {
+  analyzeAiMdr,
+  consolidateAiComments,
+  preflightAiGrd,
+  queryAiCopilot,
+  summarizeAiDiff,
+} from './aiInsights.controller';
 
 const router = Router({ mergeParams: true });
 
@@ -35,5 +42,13 @@ router.post('/extractions/:extractionId/reject', rejectAiExtraction);
 router.post('/indexing', indexAiRevision);
 router.post('/search', searchAiSemantic);
 router.post('/ask', askAiSemantic);
+
+// FASE 5.4: MDR inteligente, resumo de diferenças, pré-flight de GRD,
+// consolidação de comentários e copilot do portfólio com consultas seguras
+router.post('/mdr/analysis', analyzeAiMdr);
+router.post('/revisions/diff-summary', summarizeAiDiff);
+router.post('/grds/preflight', preflightAiGrd);
+router.post('/revisions/comments/consolidate', consolidateAiComments);
+router.post('/copilot/query', queryAiCopilot);
 
 export default router;

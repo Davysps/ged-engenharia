@@ -26,7 +26,7 @@
 | 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Concluída** | `feat/fase-4-workflow-grd` (mergeada em `d1f26ee`) |
-| 5 | Inteligência Bramen (IA) | **Em andamento** | `feat/fase-5-inteligencia-ia` |
+| 5 | Inteligência Bramen (IA) | **Concluída** (aguardando OK para merge) | `feat/fase-5-inteligencia-ia` |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
 | 7 | Analytics e Planejamento | Não iniciada | — |
 | 8 | Comercialização e Operação | Não iniciada | — |
@@ -286,8 +286,8 @@ cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (n
 **Status da Fase 4:** implementação concluída na branch `feat/fase-4-workflow-grd`
 (etapas 4.1–4.4) e **mergeada na `main` em 2026-12-21** (`d1f26ee`).
 
-**Fase 5 — em andamento na branch `feat/fase-5-inteligencia-ia` (O4 respondida: gateway agnóstico +
-Gemini com fallback OpenAI; DEC-030).**
+**Fase 5 — concluída na branch `feat/fase-5-inteligencia-ia` (O4 respondida: gateway agnóstico +
+Gemini com fallback OpenAI; DEC-030). Aguardando OK para merge na `main`.**
 Etapa 5.1 concluída: gateway de IA agnóstico (`src/lib/ai/*`: interface `AiProvider`, Gemini padrão,
 OpenAI fallback, Noop na ausência de chave), feature flag efetiva por contrato/organização
 (`contract.aiEnabled ?? organization.aiEnabled`), orçamento mensal em cascata
@@ -336,6 +336,33 @@ testes unitários `aiSemantic.test.ts`/`aiSemanticController.test.ts` + `aiGatew
 integração `ai_semantic.test.ts` (pgvector real, RBAC, filtros, cross-tenant, degradação sem chave,
 orçamento e erro de provedor); suíte backend 46 arquivos / 366 testes verdes; cobertura 5.3: 96,8%
 statements e 98,6% linhas nos arquivos novos/alterados.
+
+Etapa 5.4 concluída (MDR inteligente, resumo de diferenças, pré-flight de GRD, consolidação de
+comentários e copilot do portfólio, DEC-033): lib pura `src/lib/ai/insights.ts` (diff determinístico
+com LCS/fallback e limites `AI_DIFF_MAX_LINES`/`AI_DIFF_MAX_CHARS`, snapshot/estatísticas do MDR
+com `AI_MDR_MAX_DOCUMENTS`, checks determinísticos do gatekeeper de GRD, prompts/JSON Schemas e
+parsers que descartam alucinações, catálogo fechado de intents do copilot com Zod strict e resposta
+determinística); `AiInsightsService` com `analyzeMdr` (`mdr.analyze`, issues fora do snapshot
+descartadas, `422 AI_MDR_NO_DOCUMENTS`), `summarizeRevisionDiff` (`diff.summary`, revisões do mesmo
+documento com OCR, `404 AI_DIFF_REVISION_NOT_FOUND`/`422 AI_DIFF_DIFFERENT_DOCUMENT`/`AI_DIFF_NO_TEXT`),
+`preflightGrd` (`grd.preflight`, `ready = errorCount === 0` sempre no servidor, checks espelhando o
+gatekeeper real, `PENDING_APPROVAL` como aviso), `consolidateComments` (`comments.consolidate`,
+citações de `approvalId` inválidas descartadas, `404 AI_COMMENTS_REVISION_NOT_FOUND`/`422
+AI_COMMENTS_NO_COMMENTS`) e `copilot` (`copilot.classify`, dados restritos aos contratos com
+`ContractMembership` do usuário na organização do contrato da rota, `403 AI_COPILOT_FORBIDDEN`,
+`422 AI_COPILOT_UNSUPPORTED_QUERY`/`AI_COPILOT_INVALID_QUERY`); API `POST /contracts/:contractId/ai/
+mdr/analysis`, `/revisions/diff-summary`, `/grds/preflight`, `/revisions/comments/consolidate`
+(papéis internos) e `/copilot/query` (membros), com auditoria `AI_MDR_ANALYZED`,
+`AI_DIFF_SUMMARIZED`, `AI_GRD_PREFLIGHT`, `AI_COMMENTS_CONSOLIDATED` e `AI_COPILOT_QUERIED`;
+nenhuma tabela/migration nova; testes unitários `aiInsights.test.ts`/`aiInsightsController.test.ts`
+e integração `ai_insights.test.ts` (servidor Gemini local real, RBAC, cross-tenant em todas as
+rotas, catálogo fechado, respostas inválidas, degradação sem chave e orçamento); suíte backend 49
+arquivos / 391 testes verdes; cobertura 5.4: 97,6% statements e 98,9% linhas nos arquivos
+novos/alterados.
+
+**Gate da Fase 5:** evals e metas de acurácia documentadas em `docs/bramen/EVALS-IA.md`; teste de
+não-vazamento cross-tenant em todas as rotas de IA; degradação sem chave (`503 AI_NOT_CONFIGURED` +
+log `BLOCKED`); branch com etapas 5.1–5.4 pushadas.
 
 ## 4. Como retomar o contexto em uma nova sessão
 

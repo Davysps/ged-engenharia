@@ -114,4 +114,53 @@
   cobertura 5.3: 96,8% statements e 98,6% linhas nos arquivos novos/alterados.
 
 ### Etapa 5.4 — MDR inteligente, resumo de diferenças, pré-flight de GRD, consolidação de comentários
-e copilot do portfólio (pendente)
+e copilot do portfólio (concluída em 2026-12-22)
+- Lib pura (`src/lib/ai/insights.ts`): diff de linhas determinístico (`computeLineDiff` com LCS até
+  250 000 células, fallback prefixo/sufixo, entrada limitada a 2000 linhas, saída limitada por
+  `AI_DIFF_MAX_LINES` padrão 400 / `AI_DIFF_MAX_CHARS` padrão 12000 com clamp), snapshot/estatísticas
+  do MDR (`buildMdrStats`, `AI_MDR_MAX_DOCUMENTS` padrão 300, clamp 1..1000), checks determinísticos
+  do pré-flight de GRD (`runGrdPreflightChecks`), prompts/JSON Schemas e parsers tolerantes que
+  descartam alucinações (códigos fora do snapshot no MDR, `approvalId` desconhecidos na consolidação,
+  citações inválidas no RAG), catálogo fechado do copilot com validação Zod strict e resposta
+  determinística, além de erros tipados (`AiInsightsError`, `AiInsightsInvalidResponseError` 502,
+  `AiCopilotUnsupportedQueryError` 422, `AiCopilotInvalidQueryError` 422,
+  `AiCopilotForbiddenQueryError` 403).
+- Serviço (`src/modules/ai/aiInsights.service.ts`): `analyzeMdr` (snapshot real do contrato,
+  feature `mdr.analyze`, issues fora do snapshot descartadas, `422 AI_MDR_NO_DOCUMENTS` sem
+  documentos, auditoria `AI_MDR_ANALYZED`), `summarizeRevisionDiff` (revisões do mesmo documento
+  com `extractedText`, diff no servidor, feature `diff.summary`, `404 AI_DIFF_REVISION_NOT_FOUND`,
+  `422 AI_DIFF_DIFFERENT_DOCUMENT`/`AI_DIFF_NO_TEXT`, auditoria `AI_DIFF_SUMMARIZED`),
+  `preflightGrd` (reproduz o gatekeeper real em checks determinísticos; `ready = errorCount === 0`
+  sempre no servidor; revisões/GRDs de outro contrato viram `REVISION_NOT_FOUND`/
+  `SUPERSEDED_TRANSMITTAL_NOT_FOUND`; feature `grd.preflight`; auditoria `AI_GRD_PREFLIGHT`),
+  `consolidateComments` (até 50 carimbos com comentário, 4000 caracteres cada; citações inválidas
+  descartadas; `404 AI_COMMENTS_REVISION_NOT_FOUND`/`422 AI_COMMENTS_NO_COMMENTS`; feature
+  `comments.consolidate`; auditoria `AI_COMMENTS_CONSOLIDATED`) e `copilot` (catálogo fechado;
+  dados consultados só nos contratos com `ContractMembership` do usuário dentro da organização do
+  contrato da rota, reforçado por RLS; `contractId` fora do escopo → `403 AI_COPILOT_FORBIDDEN`;
+  intent fora do catálogo → `422 AI_COPILOT_UNSUPPORTED_QUERY`; parâmetros inválidos →
+  `422 AI_COPILOT_INVALID_QUERY`; feature `copilot.classify`; auditoria `AI_COPILOT_QUERIED`).
+- API (`/contracts/:contractId/ai/*`): `POST /mdr/analysis`, `POST /revisions/diff-summary`,
+  `POST /grds/preflight`, `POST /revisions/comments/consolidate` (papéis internos
+  `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`; `403 AI_INSIGHTS_FORBIDDEN`) e
+  `POST /copilot/query` (qualquer membro do contrato); todas herdam flag, orçamento, log de custo,
+  degradação sem chave (`503 AI_NOT_CONFIGURED`) e erros do gateway; erros de insights mapeados em
+  `handleAiError`. Sem tabelas/migrations novas.
+- Testes: `tests/unit/aiInsights.test.ts` (15 testes), `tests/unit/aiInsightsController.test.ts`
+  (4 testes) e `tests/integration/ai_insights.test.ts` (6 testes com servidor Gemini local real:
+  RBAC, cross-tenant em todas as rotas, MDR/diff/pré-flight/comentários/copilot, catálogo fechado,
+  respostas inválidas, erro de provedor, degradação sem chave e orçamento); cobertura 5.4: 97,6%
+  statements, 90,1% branches e 98,9% linhas nos arquivos novos/alterados.
+
+## 4. Evals e gate da fase
+
+- Evals e metas de acurácia documentadas em [`EVALS-IA.md`](EVALS-IA.md) (conjunto dourado, metas
+  por tarefa, casos de smoke automatizados, procedimento de regressão e status).
+- Gate da fase:
+  - Evals documentadas: **atendido** (`EVALS-IA.md`; evals automáticas no CI; curadoria do conjunto
+    dourado real registrada como compromisso de piloto).
+  - Teste de não-vazamento cross-tenant: **atendido** em todas as rotas das etapas 5.1–5.4
+    (`ai_gateway`, `ai_extraction`, `ai_semantic`, `ai_insights` + `rls_policies`/`rls_runtime`).
+  - Degradação sem chave: **atendido** (`503 AI_NOT_CONFIGURED` sem chamar o provedor + log
+    `BLOCKED`) em todas as rotas de IA.
+  - Push: branch `feat/fase-5-inteligencia-ia` com etapas 5.1–5.4 commitadas e pushadas.
