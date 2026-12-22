@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { documentService } from '../services/document.service';
 import type { DocumentDetail, RevisionDetail, TransmittalItemDetail, ApprovalWorkflowDetail, ApprovalChecklistItem } from '../types/document.types';
 import { DocumentViewer } from './DocumentViewer';
+import { VerificationQrPanel } from './VerificationQrPanel';
 import { RevisionUploadForm } from './RevisionUploadForm';
 import { TimesheetForm } from './TimesheetForm';
 import { TimesheetList } from './TimesheetList';
@@ -1200,6 +1201,14 @@ export function DocumentDetail() {
 
         {/* Right Column: Revision Timeline */}
         <div className="lg:col-span-3">
+          {latestRevision && (
+            <VerificationQrPanel
+              contractId={document.contract.id}
+              documentId={document.id}
+              revisionId={latestRevision.id}
+              revisionLabel={latestRevision.versionLabel}
+            />
+          )}
           <div className="flex items-center gap-2 mb-4">
             <History className="w-5 h-5 text-indigo-600" />
             <h2 className="text-xl font-bold text-gray-800">Linha do Tempo de Revisões</h2>

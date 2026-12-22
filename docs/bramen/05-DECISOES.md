@@ -701,6 +701,62 @@
 
 ---
 
+## DEC-035 — PWA instalável e QR de verificação de revisão vigente
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 6.2 entrega mobilidade e verificação pública de documentos:
+  1. **PWA:** `public/manifest.webmanifest` (standalone, tema `#0B2230`, ícones 192/512), ícones PNG
+     em `public/icons/` + `apple-touch-icon.png`, metadados em `index.html` e service worker
+     `public/sw.js` com shell em cache-first, navegação em network-first com fallback offline do
+     `index.html` e exclusão explícita de requisições não-GET, cross-origin, com `Authorization` ou
+     de `/auth`/`/api`. Registro apenas em produção (`src/lib/pwa.ts` chamado em `main.tsx`), hook
+     `useInstallPrompt` (eventos `beforeinstallprompt`/`appinstalled`) e componente
+     `InstallAppButton` ("Instalar app") no dashboard.
+  2. **Token de verificação (`src/lib/verification.ts`):** token auto-contido
+     `base64url(payload).base64url(HMAC-SHA256)` com payload Zod strict
+     `{v:1, d, r, c, iat, exp?}` (documento, revisão, contrato). Segredo
+     `VERIFICATION_SECRET || JWT_SECRET`; comparação de assinatura em tempo constante; TTL opcional
+     via `VERIFICATION_TTL_DAYS` (ausente/0 = sem expiração, inteiro 1..3650 com clamp); erros
+     tipados `VERIFICATION_INVALID` (400) e `VERIFICATION_EXPIRED` (410); URL pública
+     `APP_URL/verificar/:token`.
+  3. **API autenticada:** `GET /contracts/:contractId/documents/:documentId/verification`
+     (`verifyToken` + `requireContractMembership`) devolve token/URL da revisão vigente (mais
+     recente por `createdAt desc, id desc`) ou `?revisionId=` para revisão específica; documento ou
+     revisão fora do contrato/inexistente → `404 VERIFICATION_NOT_FOUND` (cross-tenant não vaza
+     existência); documento sem revisões → 404.
+  4. **API pública:** `GET /public/verify/:token` valida assinatura/expiração, resolve o tenant de
+     forma estreita via `adminPrisma` e consulta os dados sob `runWithTenant`/RLS, conferindo se
+     `documentId` e `contractId` do token correspondem à revisão. Devolve somente `valid`,
+     `verifiedAt`, `issuedAt`, `expiresAt`, `isCurrent` (comparado à revisão mais recente),
+     `document` (código, título, disciplina), `revision` (rótulo, status, estado da informação,
+     adequação, data), `contract` (código, nome) e `organization` (projeção pública do branding);
+     nunca expõe OCR, comentários, carimbos, `filePath` ou remetente.
+  5. **Frontend:** página pública `/verificar/:token` com estados vigente/superada/não aprovada/
+     inválida (e expirada), dados do documento e branding público; painel `VerificationQrPanel` no
+     detalhe do documento gerando QR (`qrcode`) da revisão vigente, com copiar link e abrir
+     verificação.
+- **Racional:** o token assinado permite verificação offline/impressa sem sessão e sem armazenar
+  estado por QR; a checagem de vigência acontece sempre no servidor contra a revisão mais recente,
+  evitando QR "congelado" em revisão superada; a projeção pública mínima e o RLS preservam o
+  isolamento e não vazam dados internos.
+- **Consequência:** novos arquivos `src/lib/verification.ts`,
+  `src/modules/verification/{verification.controller.ts,verification.routes.ts,publicVerification.routes.ts}`,
+  `ged-frontend/src/lib/pwa.ts`, `ged-frontend/src/hooks/useInstallPrompt.ts`,
+  `ged-frontend/src/components/pwa/InstallAppButton.tsx`,
+  `ged-frontend/src/services/verification.service.ts`,
+  `ged-frontend/src/features/verification/pages/VerificationPage.tsx`,
+  `ged-frontend/src/features/documents/components/VerificationQrPanel.tsx`,
+  `ged-frontend/public/{manifest.webmanifest,sw.js,icons/icon-192.png,icons/icon-512.png,apple-touch-icon.png}`;
+  alterações em `app.ts`, `index.html`, `main.tsx`, `App.tsx`, `Dashboard.tsx`,
+  `DocumentDetail.tsx` e `ged-frontend/package.json`/lock (dependência `qrcode` + `@types/qrcode`);
+  novas envs opcionais `VERIFICATION_SECRET`, `VERIFICATION_TTL_DAYS` e `APP_URL`; testes unitários
+  `verification.test.ts`/`verificationController.test.ts`, integração `revision_verification.test.ts`
+  (RBAC, cross-tenant, token adulterado/expirado, revisão superada, sem vazamento) e frontend
+  `tests/verification/verification.test.tsx`; cobertura backend 6.2: 96,35% statements e 97,7% linhas
+  (novos: 95,71% `lib/verification`, 97,01% controller).
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |

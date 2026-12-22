@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { OrganizationSelector } from './OrganizationSelector';
 import { useOrganization } from '../../../contexts/OrganizationContext';
 import { useBranding } from '../../../contexts/BrandingContext';
+import { InstallAppButton } from '../../../components/pwa/InstallAppButton';
 
 // ── Estrutura da Árvore Hierárquica (ÉPICO 9): Cliente > Projeto > Contrato ──
 
@@ -99,6 +100,8 @@ export function Dashboard() {
               Branding
             </Link>
           )}
+
+          <InstallAppButton />
 
           <button
             onClick={logout}

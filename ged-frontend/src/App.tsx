@@ -23,6 +23,7 @@ import { PortalHome } from './features/portal/pages/PortalHome';
 import { PortalDocumentPage } from './features/portal/pages/PortalDocumentPage';
 import { DocumentTypesPage } from './features/documentTypes/pages/DocumentTypesPage';
 import { BrandingSettingsPage } from './features/organization/pages/BrandingSettingsPage';
+import { VerificationPage } from './features/verification/pages/VerificationPage';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
 function PrivateRoute({ children }: { children: ReactNode }) {
@@ -63,6 +64,7 @@ function AppRoutes() {
       <Route path="/convite/:token" element={<AcceptInvitationPage />} />
       {/* Fase 4.3: acknowledgment público de GRD por link de uso único (sem login) */}
       <Route path="/grd/confirmar/:token" element={<AcknowledgmentPage />} />
+      <Route path="/verificar/:token" element={<VerificationPage />} />
 
       <Route 
         path="/dashboard" 

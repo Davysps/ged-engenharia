@@ -24,6 +24,8 @@ import webhookRoutes from './modules/webhooks/webhook.routes';
 import aiRoutes from './modules/ai/ai.routes';
 import internalRoutes from './modules/internal/internal.routes';
 import publicBrandingRoutes from './modules/organizations/publicBranding.routes';
+import verificationRoutes from './modules/verification/verification.routes';
+import publicVerificationRoutes from './modules/verification/publicVerification.routes';
 
 dotenv.config();
 
@@ -137,7 +139,12 @@ export function createApp() {
   app.use('/contracts/:contractId/ai', aiRoutes);
 
   // Fase 6.1: branding público white-label por slug (login/portal)
+  // Fase 6.1/6.2: rotas publicas (branding por slug e verificacao por QR)
   app.use('/public', publicBrandingRoutes);
+  app.use('/public', publicVerificationRoutes);
+
+  // Fase 6.2: geracao autenticada de verificacao/QR por documento
+  app.use(verificationRoutes);
 
   // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
   app.use('/contracts', contractRoutes);

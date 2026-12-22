@@ -42,7 +42,7 @@ testes verdes, typecheck/lint/build, cobertura ≥ 80% nos arquivos novos/altera
   `organization_branding.test.ts` (RBAC, validação, cross-tenant, público sem vazamento, auditoria,
   remetente no outbox); frontend `tests/branding/branding.test.tsx`.
 
-### Etapa 6.2 — PWA e QR de verificação de revisão vigente (DEC-035)
+### Etapa 6.2 — PWA e QR de verificação de revisão vigente (DEC-035) — **concluída**
 - PWA: `manifest.webmanifest`, ícones 192/512, service worker (`public/sw.js`) com cache do shell e
   network-first para navegação, registro em produção (`registerServiceWorker`), hook
   `useInstallPrompt` e botão "Instalar app"; metadados em `index.html`.
