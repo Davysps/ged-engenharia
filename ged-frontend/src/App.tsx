@@ -23,6 +23,7 @@ import { PortalHome } from './features/portal/pages/PortalHome';
 import { PortalDocumentPage } from './features/portal/pages/PortalDocumentPage';
 import { DocumentTypesPage } from './features/documentTypes/pages/DocumentTypesPage';
 import { BrandingSettingsPage } from './features/organization/pages/BrandingSettingsPage';
+import { OnboardingPage } from './features/organization/pages/OnboardingPage';
 import { VerificationPage } from './features/verification/pages/VerificationPage';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
@@ -101,6 +102,16 @@ function AppRoutes() {
         element={
           <InternalRoute>
             <BrandingSettingsPage />
+          </InternalRoute>
+        }
+      />
+
+      {/* Fase 6.3: onboarding wizard da organização */}
+      <Route
+        path="/onboarding"
+        element={
+          <InternalRoute>
+            <OnboardingPage />
           </InternalRoute>
         }
       />

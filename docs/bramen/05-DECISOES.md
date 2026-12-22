@@ -757,6 +757,42 @@
 
 ---
 
+## DEC-036 — Onboarding wizard com progresso derivado de dados reais
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 6.3 entrega um guia de primeiros passos por organização sem persistir
+  estado de conclusão manual:
+  1. **Lib `src/lib/onboarding.ts`:** define 6 passos fixos (`branding`, `client`, `contract`,
+     `team`, `document`, `workflow`) com título, descrição e rota de ação; `isBrandingConfigured`
+     considera branding personalizado quando há qualquer campo além dos defaults globais;
+     `buildOnboardingSteps` deriva `completed` dos fatos; `computeOnboardingProgress` calcula
+     `completed/total/percent/isComplete`; dispensa persistida em `Organization.settings.onboarding`
+     (`dismissedAt`, `dismissedBy`) com histórico `settings.onboardingAudit` (últimos 20 eventos).
+  2. **API autenticada:** `GET /organizations/:organizationId/onboarding` (membros via
+     `requireOrganizationMembership`) consulta contagens reais sob o contexto de tenant (clientes,
+     contratos, membros da organização, documentos, aprovações e GRDs) e devolve passos, progresso e
+     dispensa; `400 ONBOARDING_INVALID` para id inválido e `404 ONBOARDING_NOT_FOUND` para
+     organização inexistente. `POST /organizations/:organizationId/onboarding/dismiss` exige
+     `ORG_ADMIN` (`403 ONBOARDING_FORBIDDEN`), persiste a dispensa e registra auditoria
+     (`settings.onboardingAudit` + log `ONBOARDING_DISMISSED`), já que `AuditLog` é contract-scoped.
+  3. **Frontend:** página `/onboarding` com barra de progresso, checklist com links de ação e
+     dispensa para `ORG_ADMIN`; card `OnboardingCard` no dashboard enquanto o onboarding não estiver
+     concluído nem dispensado, com atalho para o guia e dispensa rápida.
+- **Racional:** derivar o progresso de dados reais evita “completion theater” e mantém o guia
+  coerente mesmo se dados forem criados por outra rota; a dispensa é apenas preferência de UI e não
+  altera o cálculo de progresso.
+- **Consequência:** novos arquivos `src/lib/onboarding.ts`,
+  `src/modules/organizations/organizationOnboarding.controller.ts`,
+  `ged-frontend/src/services/onboarding.service.ts`,
+  `ged-frontend/src/features/organization/pages/OnboardingPage.tsx`,
+  `ged-frontend/src/features/organization/components/OnboardingCard.tsx`; alterações em
+  `organization.routes.ts`, `App.tsx` e `Dashboard.tsx`; testes unitários `onboarding.test.ts` e
+  `onboardingController.test.ts`, integração `onboarding.test.ts` (cross-tenant, progresso real,
+  dispensa/RBAC/auditoria) e frontend `tests/onboarding/onboarding.test.tsx`; cobertura backend
+  6.3: 100% statements/branches/functions/lines nos arquivos novos.
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |

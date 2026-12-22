@@ -60,7 +60,7 @@ testes verdes, typecheck/lint/build, cobertura ≥ 80% nos arquivos novos/altera
 - Testes: unit `verification.test.ts`, controller; integração `revision_verification.test.ts`
   (RBAC, cross-tenant, token adulterado/expirado, revisão superada, sem vazamento); frontend.
 
-### Etapa 6.3 — Onboarding wizard (DEC-036)
+### Etapa 6.3 — Onboarding wizard (DEC-036) — **concluída**
 - Backend: lib `src/lib/onboarding.ts` com passos e cálculo de progresso; API
   `GET /organizations/:organizationId/onboarding` (membros) derivando conclusão de dados reais
   (branding, cliente, contrato, equipe, documento, aprovação/GRD) e

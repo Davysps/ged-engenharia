@@ -15,6 +15,10 @@ import {
   getOrganizationBranding,
   updateOrganizationBranding,
 } from './organizationBranding.controller';
+import {
+  dismissOrganizationOnboarding,
+  getOrganizationOnboarding,
+} from './organizationOnboarding.controller';
 
 const router = Router();
 
@@ -33,6 +37,18 @@ router.put(
   '/:organizationId/branding',
   requireOrganizationMembership,
   updateOrganizationBranding
+);
+
+// Fase 6.3: onboarding wizard da organização (leitura: membros; dispensa: ORG_ADMIN)
+router.get(
+  '/:organizationId/onboarding',
+  requireOrganizationMembership,
+  getOrganizationOnboarding
+);
+router.post(
+  '/:organizationId/onboarding/dismiss',
+  requireOrganizationMembership,
+  dismissOrganizationOnboarding
 );
 
 // Fase 5.1: feature flag/orçamento de IA no escopo da organização

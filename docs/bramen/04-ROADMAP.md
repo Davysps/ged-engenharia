@@ -289,10 +289,11 @@ cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (n
 **Fase 5 — concluída e mergeada na `main` em 2026-12-22 (`7485e6c`)** (O4 respondida: gateway
 agnóstico + Gemini com fallback OpenAI; DEC-030).
 
-**Fase 6 — em andamento na branch `feat/fase-6-white-label-colaboracao-mobilidade`.** Etapas 6.1 e
-6.2 concluídas: branding white-label por organização + remetente de e-mail na outbox (DEC-034) e
+**Fase 6 — em andamento na branch `feat/fase-6-white-label-colaboracao-mobilidade`.** Etapas 6.1,
+6.2 e 6.3 concluídas: branding white-label por organização + remetente de e-mail na outbox (DEC-034),
 PWA instalável + QR de verificação de revisão vigente com rota pública sem vazamento de dados
-internos (DEC-035). Próximas etapas: 6.3 onboarding wizard e 6.4 colaboração em tempo real.
+internos (DEC-035) e onboarding wizard com progresso derivado de dados reais e dispensa auditada
+(DEC-036). Próxima etapa: 6.4 colaboração em tempo real.
 Etapa 5.1 concluída: gateway de IA agnóstico (`src/lib/ai/*`: interface `AiProvider`, Gemini padrão,
 OpenAI fallback, Noop na ausência de chave), feature flag efetiva por contrato/organização
 (`contract.aiEnabled ?? organization.aiEnabled`), orçamento mensal em cascata

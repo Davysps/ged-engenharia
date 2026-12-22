@@ -7,6 +7,7 @@ import { OrganizationSelector } from './OrganizationSelector';
 import { useOrganization } from '../../../contexts/OrganizationContext';
 import { useBranding } from '../../../contexts/BrandingContext';
 import { InstallAppButton } from '../../../components/pwa/InstallAppButton';
+import { OnboardingCard } from '../../organization/components/OnboardingCard';
 
 // ── Estrutura da Árvore Hierárquica (ÉPICO 9): Cliente > Projeto > Contrato ──
 
@@ -115,6 +116,12 @@ export function Dashboard() {
 
       {/* Árvore Hierárquica: Cliente > Projeto > Contrato */}
       <main className="max-w-7xl mx-auto">
+        {activeOrganization && (
+          <OnboardingCard
+            organizationId={activeOrganization.id}
+            canDismiss={activeOrganization.role === 'ORG_ADMIN'}
+          />
+        )}
         {isLoading ? (
           <p className="text-gray-500 animate-pulse">Carregando sua estrutura de contratos...</p>
         ) : clientes.length === 0 ? (
