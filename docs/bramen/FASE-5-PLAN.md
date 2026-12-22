@@ -1,7 +1,7 @@
 # Fase 5 — Inteligência Bramen (IA)
 
-> Plano vivo da Fase 5 (branch `feat/fase-5-inteligencia-ia`). Decisões: `05-DECISOES.md`
-> (DEC-030 e seguintes). Roadmap: `04-ROADMAP.md`.
+> Plano vivo da Fase 5 (branch `feat/fase-5-inteligencia-ia`, mergeada na `main` em 2026-12-22 em
+> `7485e6c`). Decisões: `05-DECISOES.md` (DEC-030 a DEC-033). Roadmap: `04-ROADMAP.md`.
 
 ## 1. Escopo (roadmap)
 - Gateway de IA agnóstico, feature flag por organização/contrato, log de custo, sem treino com dados
@@ -164,3 +164,4 @@ e copilot do portfólio (concluída em 2026-12-22)
   - Degradação sem chave: **atendido** (`503 AI_NOT_CONFIGURED` sem chamar o provedor + log
     `BLOCKED`) em todas as rotas de IA.
   - Push: branch `feat/fase-5-inteligencia-ia` com etapas 5.1–5.4 commitadas e pushadas.
+  - Merge na `main`: **realizado em 2026-12-22** (`7485e6c`) após gate da fase e aprovação explícita.

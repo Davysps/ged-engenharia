@@ -109,6 +109,7 @@ Cada caso tem entrada + gabarito revisado por um especialista de Document Contro
 
 ## 6. Status atual (2026-12-22)
 
+- Fase 5 mergeada na `main` em 2026-12-22 (`7485e6c`) após aprovação explícita e gate atendido.
 - Evals automáticas: verdes na suíte backend completa (49 arquivos / 391 testes), com cobertura
   5.4 de 97,6% statements e 98,9% linhas nos arquivos novos/alterados.
 - Evals manuais sobre conjunto dourado real: **pendente de curadoria com contratos anonimizados**
