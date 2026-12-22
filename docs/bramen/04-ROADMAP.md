@@ -302,6 +302,23 @@ teto excedido (`429 AI_BUDGET_EXCEEDED`) e flag desligada (`403 AI_FEATURE_DISAB
 `20261221150000_fase5_ai_gateway` + `prisma/rls/fase5_ai_gateway_rls.sql`; testes backend 40 arquivos
 / 332 testes verdes; cobertura 5.1 ≥ 80% statements/lines nos arquivos novos.
 
+Etapa 5.2 concluída (Extração de carimbo/legenda com revisão humana, DEC-031): enum
+`AiExtractionStatus` e model `AiExtractionSuggestion` (tenant-scoped com RLS `tenant_isolation`,
+`fields`/`appliedFields` JSON, `usageLogId`, revisor/data/observação), migration
+`20261222120000_fase5_ai_extraction` + `prisma/rls/fase5_ai_extraction_rls.sql`; catálogo canônico de
+9 campos (`codigoDocumento`, `titulo`, `disciplina`, `projectNumber`, `revisao`, `emissor`,
+`dataEmissao`, `escala`, `folha`) com prompt/JSON Schema, parser tolerante, normalização de datas e
+merge em `Document.metadata.carimbo` (`src/lib/ai/extraction.ts`); `AiExtractionService` chama o
+gateway (`feature: 'stamp.extract'`), persiste proposta `PENDING` sem alterar o documento e aplica
+somente no aceite humano transacional (casando `ContractDiscipline` por código/nome, bloqueando
+conflito de `codigoDocumento` com `409 AI_EXTRACTION_CODE_CONFLICT` e registrando auditoria
+`AI_EXTRACTION_CREATED`/`ACCEPTED`/`REJECTED`); API `POST/GET /contracts/:contractId/ai/extractions`,
+`GET /:extractionId`, `POST /:extractionId/accept|reject` (escrita para `GESTOR`/`COORDENADOR`/
+`ENGENHEIRO`/`DOC_CONTROL`, leitura para membros; `422 AI_EXTRACTION_NO_TEXT`, `502
+AI_EXTRACTION_INVALID_RESPONSE`/`AI_PROVIDER_ERROR`, `409 AI_EXTRACTION_ALREADY_REVIEWED`); env
+`AI_EXTRACTION_MAX_CHARS`; testes backend 43 arquivos / 347 testes verdes; cobertura 5.2: 97,6%
+statements e 99,3% linhas nos arquivos novos.
+
 ## 4. Como retomar o contexto em uma nova sessão
 
 1. Leia `AGENTS.md` e este roadmap.

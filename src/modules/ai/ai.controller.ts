@@ -6,6 +6,14 @@ import {
   AiFeatureDisabledError,
   AiService,
 } from './ai.service';
+import {
+  AiExtractionAlreadyReviewedError,
+  AiExtractionCodeConflictError,
+  AiExtractionNoTextError,
+  AiExtractionNotFoundError,
+  AiExtractionRevisionNotFoundError,
+} from './aiExtraction.service';
+import { AiExtractionError } from '../../lib/ai/extraction';
 import { AiProviderNotConfiguredError, AiProviderRequestError } from '../../lib/ai/types';
 import { listAiUsageQuerySchema, updateAiSettingsSchema } from './ai.schemas';
 
@@ -55,6 +63,30 @@ export function handleAiError(res: Response, error: unknown): void {
       provider: error.provider,
       status: error.status ?? null,
     });
+    return;
+  }
+  if (error instanceof AiExtractionNotFoundError) {
+    res.status(404).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof AiExtractionRevisionNotFoundError) {
+    res.status(404).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof AiExtractionNoTextError) {
+    res.status(422).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof AiExtractionAlreadyReviewedError) {
+    res.status(409).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof AiExtractionCodeConflictError) {
+    res.status(409).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof AiExtractionError) {
+    res.status(error.status).json({ error: error.message, code: error.code });
     return;
   }
   const zodIssues = (error as { issues?: unknown })?.issues;

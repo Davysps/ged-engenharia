@@ -61,7 +61,28 @@
   `tests/integration/ai_gateway.test.ts` (flags, RBAC, isolamento, custo/cap, erro de provedor,
   degradação sem chave) e `rls_policies`/`rls_runtime` cobrindo `AiUsageLog`.
 
-### Etapa 5.2 — Extração de carimbo/legenda com revisão humana (pendente)
+### Etapa 5.2 — Extração de carimbo/legenda com revisão humana (concluída em 2026-12-22)
+- Schema: enum `AiExtractionStatus` (`PENDING`/`ACCEPTED`/`REJECTED`) e model `AiExtractionSuggestion`
+  (tenant-scoped por contrato/organização, `fields`/`appliedFields` JSON, `usageLogId`, revisor/data/
+  observação; índices por contrato+status, revisão+status e documento). Migration
+  `20261222120000_fase5_ai_extraction` + `prisma/rls/fase5_ai_extraction_rls.sql`.
+- Lib (`src/lib/ai/extraction.ts`): catálogo canônico de 9 campos do carimbo/legenda, prompt e JSON
+  Schema para o provedor, parser tolerante (`{fields:[...]}`, array ou mapa; cercas markdown; ignora
+  chaves desconhecidas/vazias), normalização de datas (`YYYY-MM-DD`/`DD/MM/YYYY`), merge de overrides
+  humanos, mapeamento para colunas do `Document` e merge em `Document.metadata.carimbo`.
+- Serviço (`src/modules/ai/aiExtraction.service.ts`): geração via `AiService.complete` com feature
+  `stamp.extract` e metadados `{documentId, revisionId, versionLabel}`; listagem/detalhe; aceite
+  transacional aplicando campos (inclusive editados) ao documento, casando disciplina do contrato e
+  detectando conflito de código; rejeição; auditoria `AI_EXTRACTION_CREATED`/`ACCEPTED`/`REJECTED`.
+- API: `POST/GET /contracts/:contractId/ai/extractions`, `GET /:extractionId`,
+  `POST /:extractionId/accept` e `POST /:extractionId/reject` (geração/aceite/rejeição para
+  `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`; leitura para membros; erros 404/409/422/400/502).
+- Isolamento: `AiExtractionSuggestion` em `TENANT_SCOPED_MODELS` e RLS `tenant_isolation`; testes
+  cross-tenant em criação, detalhe, aceite, rejeição e listagem.
+- Testes: `tests/unit/aiExtraction.test.ts` (9 testes), `tests/unit/aiExtractionController.test.ts`
+  (4 testes) e `tests/integration/ai_extraction.test.ts` (2 testes com servidor Gemini local real);
+  cobertura 5.2: 97,6% statements e 99,3% linhas nos arquivos novos.
+
 ### Etapa 5.3 — `pgvector`, busca semântica e assistente RAG com citações (pendente)
 ### Etapa 5.4 — MDR inteligente, resumo de diferenças, pré-flight de GRD, consolidação de comentários
 e copilot do portfólio (pendente)

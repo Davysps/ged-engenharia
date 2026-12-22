@@ -481,6 +481,46 @@
 
 ---
 
+## DEC-031 — Extração de carimbo/legenda por IA com revisão humana obrigatória
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 5.2 adiciona extração assistida de campos do carimbo/legenda (`title block`) a
+  partir de `Revision.extractedText`, sem aplicar nada automaticamente ao documento:
+  1. **Catálogo canônico de campos:** `codigoDocumento`, `titulo`, `disciplina`, `projectNumber`,
+     `revisao`, `emissor`, `dataEmissao` (normalizada para `YYYY-MM-DD`, aceitando `DD/MM/YYYY`),
+     `escala` e `folha` (`src/lib/ai/extraction.ts`). Chaves desconhecidas e valores vazios são
+     ignorados; confiança fica em `[0,1]`. O texto de entrada é truncado por `AI_EXTRACTION_MAX_CHARS`
+     (padrão 12 000, clamp 500..60 000) antes de ir ao provedor.
+  2. **Sugestão persistida (`AiExtractionSuggestion`):** status `PENDING` → `ACCEPTED`/`REJECTED`,
+     tenant-scoped por contrato/organização (RLS `tenant_isolation` + extensão Prisma), guarda campos
+     propostos, `usageLogId` da chamada `stamp.extract`, revisor, data, observação e campos aplicados.
+     Nenhum prompt/texto integral é persistido na sugestão.
+  3. **API (`/contracts/:contractId/ai/extractions`):** `POST` gera a sugestão (papéis internos
+     `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`; revisão deve pertencer ao contrato; sem texto
+     OCR → `422 AI_EXTRACTION_NO_TEXT`), `GET` lista/filtra (`status`, `documentId`, `revisionId`,
+     paginação — qualquer membro do contrato), `GET /:id` detalha, `POST /:id/accept` aplica campos
+     propostos e/ou editados pelo revisor (`fields` parcial, `null`/vazio remove) ao `Document` e
+     `POST /:id/reject` encerra sem alterar o documento. Revisão já decidida → `409
+     AI_EXTRACTION_ALREADY_REVIEWED`; conflito de `codigoDocumento` no contrato → `409
+     AI_EXTRACTION_CODE_CONFLICT`; campo/data inválidos → `400 AI_EXTRACTION_INVALID_FIELDS`; resposta
+     do provedor não-JSON → `502 AI_EXTRACTION_INVALID_RESPONSE`.
+  4. **Aplicação no aceite:** `codigoDocumento`/`titulo`/`projectNumber`/`revisao` → colunas do
+     `Document` (`extractedRevision`); `disciplina` casa por código/nome com `ContractDiscipline` do
+     contrato e vincula `contractDisciplineId`; `disciplina`/`emissor`/`dataEmissao`/`escala`/`folha`
+     vão para `Document.metadata.carimbo` preservando o restante do metadata. Tudo em transação, com
+     auditoria `AI_EXTRACTION_CREATED`, `AI_EXTRACTION_ACCEPTED` e `AI_EXTRACTION_REJECTED`.
+  5. **Gateway:** a geração usa `AiService.complete({ feature: 'stamp.extract' })`, portanto herda
+     feature flag, orçamento mensal, log de custo, degradação sem chave e erros tipados da DEC-030.
+- **Racional:** carimbos de engenharia têm variações de layout e OCR ruidoso; propor com confiança e
+  exigir aceite humano elimina alteração silenciosa de metadados críticos (código/número de projeto),
+  mantém rastreabilidade de quem aprovou cada valor e permite medir acurácia por campo nas evals.
+- **Consequência:** migration `20261222120000_fase5_ai_extraction` + `prisma/rls/fase5_ai_extraction_rls.sql`;
+  `AiExtractionSuggestion` em `TENANT_SCOPED_MODELS`; nova env `AI_EXTRACTION_MAX_CHARS`; testes
+  backend passam a 43 arquivos / 347 testes (unit `aiExtraction.test.ts`/`aiExtractionController.test.ts`
+  e integração `ai_extraction.test.ts`, incluindo cross-tenant e degradação).
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |

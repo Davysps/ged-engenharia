@@ -187,6 +187,8 @@ model Organization {
   aiEnabled            Boolean       @default(false)
   aiMonthlyBudgetCents Int?
   aiUsageLogs          AiUsageLog[]
+  // FASE 5.2: sugestões de extração de carimbo/legenda para revisão humana
+  aiExtractionSuggestions AiExtractionSuggestion[]
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
 }
@@ -368,6 +370,9 @@ model Contract {
   aiMonthlyBudgetCents Int?
   aiUsageLogs          AiUsageLog[]
 
+  // FASE 5.2: sugestões de extração de carimbo/legenda para revisão humana
+  aiExtractionSuggestions AiExtractionSuggestion[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -530,6 +535,9 @@ model User {
   // FASE 5.1: chamadas ao gateway de IA
   aiUsageLogs AiUsageLog[]
 
+  // FASE 5.2: sugestões de extração revisadas pelo usuário
+  reviewedAiExtractions AiExtractionSuggestion[] @relation("UserReviewedAiExtractions")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -612,6 +620,9 @@ model Document {
   sourceLinks DocumentLink[] @relation("SourceDocumentLinks")
   targetLinks DocumentLink[] @relation("TargetDocumentLinks")
 
+  // FASE 5.2: sugestões de extração de carimbo/legenda
+  aiExtractionSuggestions AiExtractionSuggestion[]
+
   @@unique([contractId, codigoDocumento])
   @@index([documentTypeId])
 }
@@ -661,6 +672,9 @@ model Revision {
   transmittalItems TransmittalItem[]
   // FASE 4.3: itens de GRD que declaram esta revisão como substituída
   supersededByTransmittalItems TransmittalItem[] @relation("SupersededRevision")
+
+  // FASE 5.2: sugestões de extração de carimbo/legenda
+  aiExtractionSuggestions AiExtractionSuggestion[]
 }
 
 model ApprovalWorkflow {
@@ -1031,4 +1045,47 @@ model AiUsageLog {
   @@index([organizationId, createdAt])
   @@index([feature, createdAt])
   @@index([status])
+  extractionSuggestions AiExtractionSuggestion[]
+}
+
+// FASE 5.2 — sugestão de extração de carimbo/legenda de uma revisão (DEC-031).
+// A IA apenas propõe campos; nada é aplicado ao documento sem aceite humano.
+enum AiExtractionStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+model AiExtractionSuggestion {
+  id             Int                @id @default(autoincrement())
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId Int
+  contract       Contract           @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId     Int
+  document       Document           @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId     Int
+  revision       Revision           @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  revisionId     Int
+  usageLog       AiUsageLog?        @relation(fields: [usageLogId], references: [id], onDelete: SetNull)
+  usageLogId     Int?
+
+  status   AiExtractionStatus @default(PENDING)
+  provider String             @db.VarChar(40)
+  model    String             @db.VarChar(120)
+  // Lista de campos propostos: [{ key, label, value, confidence }]
+  fields   Json
+
+  reviewedBy   User?     @relation("UserReviewedAiExtractions", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedById Int?
+  reviewedAt   DateTime?
+  reviewNote   String?   @db.Text
+  // Campos efetivamente aplicados no aceite (após edição humana).
+  appliedFields Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([contractId, status])
+  @@index([revisionId, status])
+  @@index([documentId])
 }

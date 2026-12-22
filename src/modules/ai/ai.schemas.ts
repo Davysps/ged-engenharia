@@ -34,5 +34,26 @@ export const listAiUsageQuerySchema = z.object({
   to: dateStringSchema.optional(),
 });
 
+export const createAiExtractionSchema = z.object({
+  revisionId: z.coerce.number().int().positive(),
+});
+
+export const listAiExtractionsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+  status: z.enum(['PENDING', 'ACCEPTED', 'REJECTED']).optional(),
+  documentId: z.coerce.number().int().positive().optional(),
+  revisionId: z.coerce.number().int().positive().optional(),
+});
+
+export const acceptAiExtractionSchema = z.object({
+  fields: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional(),
+  note: z.string().trim().max(1000).optional(),
+});
+
+export const rejectAiExtractionSchema = z.object({
+  note: z.string().trim().max(1000).optional(),
+});
+
 export type UpdateAiSettingsInput = z.infer<typeof updateAiSettingsSchema>;
 export type UpdateOrganizationAiSettingsInput = z.infer<typeof updateOrganizationAiSettingsSchema>;
