@@ -7,6 +7,8 @@ import {
   AiProviderNotConfiguredError,
   type AiCompletionRequest,
   type AiCompletionResult,
+  type AiEmbeddingRequest,
+  type AiEmbeddingResult,
 } from '../../lib/ai/types';
 import { AuditService } from '../audit/audit.service';
 
@@ -84,6 +86,20 @@ export interface AiCompleteParams extends AiCompletionRequest {
 }
 
 export interface AiCompleteResult extends AiCompletionResult {
+  usageLogId: number | null;
+  costUsd: number;
+  requestId: string;
+}
+
+export interface AiEmbedParams extends AiEmbeddingRequest {
+  contractId: number;
+  userId?: number | null | undefined;
+  feature: string;
+  metadata?: Record<string, unknown> | undefined;
+  now?: Date | undefined;
+}
+
+export interface AiEmbedResult extends AiEmbeddingResult {
   usageLogId: number | null;
   costUsd: number;
   requestId: string;
@@ -542,6 +558,115 @@ export class AiService {
         feature: params.feature,
         provider: resolved.provider.name,
         model,
+        status: 'ERROR',
+        latencyMs,
+        errorMessage: sanitizeErrorMessage(error),
+        requestId,
+        metadata,
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Gera embeddings pelo mesmo gateway (feature flag, orçamento e log de custo
+   * compartilhados com `complete`). Usado pelo índice semântico e pelo RAG.
+   */
+  static async embed(params: AiEmbedParams): Promise<AiEmbedResult> {
+    const now = params.now ?? new Date();
+    const context = await AiService.getContractContext(params.contractId);
+    if (!context) throw new AiContractNotFoundError();
+
+    if (!effectiveAiEnabled(context.contractEnabled, context.organizationEnabled)) {
+      throw new AiFeatureDisabledError();
+    }
+
+    const resolved = resolveAiProvider();
+    const requestId = randomUUID();
+    const metadata = params.metadata;
+    const requestedModel = params.model?.trim() || resolved.status.embeddingModel;
+
+    if (!resolved.status.configured) {
+      await AiService.safeLogUsage({
+        organizationId: context.organizationId,
+        contractId: context.contractId,
+        userId: params.userId,
+        feature: params.feature,
+        provider: 'none',
+        model: resolved.status.embeddingModel,
+        status: 'BLOCKED',
+        errorMessage: 'AI_NOT_CONFIGURED',
+        requestId,
+        metadata,
+      });
+      throw new AiProviderNotConfiguredError();
+    }
+
+    const budget = resolveBudgetCents(context.contractBudgetCents, context.organizationBudgetCents);
+    const month = getMonthRange(now);
+    const usedUsd = await AiService.getUsedUsdInMonth(context.contractId, now);
+    if (
+      budget.budgetCents >= 0 &&
+      usdToMicroUsd(usedUsd) >= budgetCentsToMicroUsd(budget.budgetCents)
+    ) {
+      await AiService.safeLogUsage({
+        organizationId: context.organizationId,
+        contractId: context.contractId,
+        userId: params.userId,
+        feature: params.feature,
+        provider: resolved.provider.name,
+        model: requestedModel,
+        status: 'BLOCKED',
+        errorMessage: 'AI_BUDGET_EXCEEDED',
+        requestId,
+        metadata,
+      });
+      throw new AiBudgetExceededError(
+        'Orçamento mensal de IA excedido para este contrato/organização.',
+        { budgetCents: budget.budgetCents, usedUsd, source: budget.source, month: month.label }
+      );
+    }
+
+    const startedAt = Date.now();
+    try {
+      const result = await resolved.provider.embed({
+        texts: params.texts,
+        model: requestedModel,
+      });
+      const latencyMs = Date.now() - startedAt;
+      const costUsd = computeAiCostUsd(result.model, result.usage.promptTokens, 0);
+      const usageLogId = await AiService.safeLogUsage({
+        organizationId: context.organizationId,
+        contractId: context.contractId,
+        userId: params.userId,
+        feature: params.feature,
+        provider: result.provider,
+        model: result.model,
+        status: 'SUCCESS',
+        promptTokens: result.usage.promptTokens,
+        completionTokens: 0,
+        totalTokens: result.usage.totalTokens,
+        costUsd,
+        latencyMs,
+        requestId,
+        metadata,
+      });
+
+      return {
+        ...result,
+        usageLogId,
+        costUsd,
+        requestId,
+      };
+    } catch (error) {
+      const latencyMs = Date.now() - startedAt;
+      await AiService.safeLogUsage({
+        organizationId: context.organizationId,
+        contractId: context.contractId,
+        userId: params.userId,
+        feature: params.feature,
+        provider: resolved.provider.name,
+        model: requestedModel,
         status: 'ERROR',
         latencyMs,
         errorMessage: sanitizeErrorMessage(error),

@@ -189,6 +189,8 @@ model Organization {
   aiUsageLogs          AiUsageLog[]
   // FASE 5.2: sugestões de extração de carimbo/legenda para revisão humana
   aiExtractionSuggestions AiExtractionSuggestion[]
+  // FASE 5.3: chunks vetorizados para busca semântica/RAG
+  documentChunks DocumentChunk[]
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
 }
@@ -372,6 +374,8 @@ model Contract {
 
   // FASE 5.2: sugestões de extração de carimbo/legenda para revisão humana
   aiExtractionSuggestions AiExtractionSuggestion[]
+  // FASE 5.3: chunks vetorizados para busca semântica/RAG
+  documentChunks DocumentChunk[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -623,6 +627,9 @@ model Document {
   // FASE 5.2: sugestões de extração de carimbo/legenda
   aiExtractionSuggestions AiExtractionSuggestion[]
 
+  // FASE 5.3: chunks vetorizados para busca semântica/RAG
+  documentChunks DocumentChunk[]
+
   @@unique([contractId, codigoDocumento])
   @@index([documentTypeId])
 }
@@ -675,6 +682,9 @@ model Revision {
 
   // FASE 5.2: sugestões de extração de carimbo/legenda
   aiExtractionSuggestions AiExtractionSuggestion[]
+
+  // FASE 5.3: chunks vetorizados para busca semântica/RAG
+  documentChunks DocumentChunk[]
 }
 
 model ApprovalWorkflow {
@@ -1088,4 +1098,33 @@ model AiExtractionSuggestion {
   @@index([contractId, status])
   @@index([revisionId, status])
   @@index([documentId])
+}
+
+// FASE 5.3 — chunk de texto de uma revisão com embedding pgvector(768) para
+// busca semântica e RAG com citações (DEC-032). Tenant-scoped por contrato e
+// organização (RLS + extensão Prisma); o embedding é escrito/lido via SQL
+// parametrizado por ser um tipo Unsupported do Prisma.
+model DocumentChunk {
+  id             Int          @id @default(autoincrement())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId Int
+  contract       Contract     @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId     Int
+  document       Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId     Int
+  revision       Revision     @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  revisionId     Int
+
+  chunkIndex Int
+  content    String @db.Text
+  charStart  Int
+  charEnd    Int
+  embedding  Unsupported("vector(768)")?
+
+  createdAt DateTime @default(now())
+
+  @@unique([revisionId, chunkIndex])
+  @@index([contractId])
+  @@index([documentId])
+  @@index([revisionId])
 }

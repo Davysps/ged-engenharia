@@ -12,6 +12,7 @@ export interface AiProviderStatus {
   fallback: AiProviderName;
   fallbackConfigured: boolean;
   model: string;
+  embeddingModel: string;
 }
 
 export interface ResolvedAiProvider {
@@ -44,6 +45,7 @@ export function resolveAiProvider(env: NodeJS.ProcessEnv = process.env): Resolve
         fallback,
         fallbackConfigured: fallbackProvider.isConfigured(),
         model: preferredProvider.defaultModel(),
+        embeddingModel: preferredProvider.defaultEmbeddingModel(),
       },
     };
   }
@@ -58,6 +60,7 @@ export function resolveAiProvider(env: NodeJS.ProcessEnv = process.env): Resolve
         fallback,
         fallbackConfigured: true,
         model: fallbackProvider.defaultModel(),
+        embeddingModel: fallbackProvider.defaultEmbeddingModel(),
       },
     };
   }
@@ -71,6 +74,7 @@ export function resolveAiProvider(env: NodeJS.ProcessEnv = process.env): Resolve
       fallback,
       fallbackConfigured: false,
       model: preferredProvider.defaultModel(),
+      embeddingModel: preferredProvider.defaultEmbeddingModel(),
     },
   };
 }

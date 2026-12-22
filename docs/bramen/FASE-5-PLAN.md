@@ -83,6 +83,35 @@
   (4 testes) e `tests/integration/ai_extraction.test.ts` (2 testes com servidor Gemini local real);
   cobertura 5.2: 97,6% statements e 99,3% linhas nos arquivos novos.
 
-### Etapa 5.3 — `pgvector`, busca semântica e assistente RAG com citações (pendente)
+### Etapa 5.3 — `pgvector`, busca semântica e assistente RAG com citações (concluída em 2026-12-22)
+- Schema: model `DocumentChunk` (tenant-scoped por organização/contrato, `documentId`/`revisionId`,
+  `chunkIndex`, `content`, `charStart`/`charEnd`, `embedding Unsupported("vector(768)")?`, unique
+  `(revisionId, chunkIndex)` e índices por contrato/documento/revisão); extensão `vector` na migration
+  `20261222150000_fase5_ai_semantic` + `prisma/rls/fase5_ai_semantic_rls.sql`; `DocumentChunk` em
+  `TENANT_SCOPED_MODELS` e no teardown.
+- Gateway (`src/lib/ai/`): `AI_EMBEDDING_DIMENSIONS = 768`, `AiProvider.embed`,
+  `validateEmbeddings`/`estimateTokenCount`, preços de modelos de embedding; `GeminiProvider.embed`
+  (`batchEmbedContents`, `text-embedding-004`), `OpenAiProvider.embed` (`/embeddings`,
+  `text-embedding-3-small`, `dimensions: 768`) e `NoopProvider.embed`; `status.embeddingModel` no
+  registro; `AiService.embed` com feature flag, orçamento, log de custo e erros tipados do gateway.
+- Lib (`src/lib/ai/semantic.ts`): chunking determinístico com sobreposição e quebras preferenciais
+  (`AI_CHUNK_MAX_CHARS` 1200, `AI_CHUNK_OVERLAP_CHARS` 150, `AI_MAX_CHUNKS_PER_REVISION` 200,
+  `AI_EMBEDDING_BATCH_SIZE` 16, com clamp), serialização validada de vetor para pgvector, snippet,
+  prompt/JSON Schema e parser tolerante da resposta RAG (`{answer, citations}` com índices validados).
+- Serviço (`src/modules/ai/aiSemantic.service.ts`): `indexRevision` (exige texto OCR, gera embeddings
+  em lotes antes da transação, substitui chunks atomicamente via `$executeRaw` com `::vector`,
+  auditoria `AI_SEMANTIC_INDEXED`), `search` (SQL parametrizado com `<=>` e filtro de contrato,
+  documento, revisão e similaridade mínima) e `ask` (RAG com fontes numeradas do contrato atual,
+  citações validadas, resposta sem fontes sem chamar o modelo, auditoria `AI_RAG_ANSWERED`).
+- API: `POST /contracts/:contractId/ai/indexing` (escrita `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/
+  `DOC_CONTROL`), `POST /contracts/:contractId/ai/search` e `POST /contracts/:contractId/ai/ask`
+  (qualquer membro); erros `404 AI_SEMANTIC_REVISION_NOT_FOUND`, `422 AI_SEMANTIC_NO_TEXT`,
+  `502 AI_RAG_INVALID_RESPONSE`, `403 AI_SEMANTIC_FORBIDDEN`, além dos erros do gateway.
+- Testes: `tests/unit/aiSemantic.test.ts`, `tests/unit/aiSemanticController.test.ts`,
+  `tests/unit/aiGateway.test.ts` estendido para `embed`, `tests/integration/ai_semantic.test.ts`
+  (pgvector real, RBAC, filtros, cross-tenant, citações, respostas inválidas, erro de provedor,
+  degradação sem chave e orçamento) e `rls_policies`/`rls_runtime` cobrindo `DocumentChunk`;
+  cobertura 5.3: 96,8% statements e 98,6% linhas nos arquivos novos/alterados.
+
 ### Etapa 5.4 — MDR inteligente, resumo de diferenças, pré-flight de GRD, consolidação de comentários
 e copilot do portfólio (pendente)

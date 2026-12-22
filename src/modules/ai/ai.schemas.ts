@@ -55,5 +55,25 @@ export const rejectAiExtractionSchema = z.object({
   note: z.string().trim().max(1000).optional(),
 });
 
+export const indexAiRevisionSchema = z.object({
+  revisionId: z.coerce.number().int().positive(),
+});
+
+export const semanticSearchSchema = z.object({
+  query: z.string().trim().min(2).max(2000),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+  documentId: z.coerce.number().int().positive().optional(),
+  revisionId: z.coerce.number().int().positive().optional(),
+  minSimilarity: z.coerce.number().min(0).max(1).optional(),
+});
+
+export const askAiSchema = z.object({
+  question: z.string().trim().min(2).max(2000),
+  limit: z.coerce.number().int().min(1).max(10).optional(),
+  documentId: z.coerce.number().int().positive().optional(),
+  revisionId: z.coerce.number().int().positive().optional(),
+  minSimilarity: z.coerce.number().min(0).max(1).optional(),
+});
+
 export type UpdateAiSettingsInput = z.infer<typeof updateAiSettingsSchema>;
 export type UpdateOrganizationAiSettingsInput = z.infer<typeof updateOrganizationAiSettingsSchema>;

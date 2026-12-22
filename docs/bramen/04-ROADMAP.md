@@ -319,6 +319,24 @@ AI_EXTRACTION_INVALID_RESPONSE`/`AI_PROVIDER_ERROR`, `409 AI_EXTRACTION_ALREADY_
 `AI_EXTRACTION_MAX_CHARS`; testes backend 43 arquivos / 347 testes verdes; cobertura 5.2: 97,6%
 statements e 99,3% linhas nos arquivos novos.
 
+Etapa 5.3 concluída (`pgvector`, busca semântica e assistente RAG com citações, DEC-032): extensão
+`vector` e model `DocumentChunk` (`embedding vector(768)`, unique `(revisionId, chunkIndex)`,
+tenant-scoped com RLS `tenant_isolation` + extensão Prisma), migration
+`20261222150000_fase5_ai_semantic` + `prisma/rls/fase5_ai_semantic_rls.sql`; gateway ganha
+`AiProvider.embed`/`AiService.embed` (Gemini `text-embedding-004`, OpenAI `text-embedding-3-small`
+com `dimensions: 768`, Noop sem chave) herdando flag, orçamento e log de custo; chunking determinístico
+com sobreposição (`AI_CHUNK_MAX_CHARS`, `AI_CHUNK_OVERLAP_CHARS`, `AI_MAX_CHUNKS_PER_REVISION`,
+`AI_EMBEDDING_BATCH_SIZE`) em `src/lib/ai/semantic.ts`; `AiSemanticService` indexa revisões com texto
+OCR substituindo chunks atomicamente (`AI_SEMANTIC_INDEXED`), busca por similaridade com `<=>` em SQL
+parametrizado e filtros de contrato/documento/revisão/similaridade, e responde RAG com citações
+validadas contra as fontes do contrato atual (`AI_RAG_ANSWERED`; sem fontes não chama o modelo; JSON
+inválido → `502 AI_RAG_INVALID_RESPONSE`); API `POST /contracts/:contractId/ai/indexing` (papéis
+internos), `POST /contracts/:contractId/ai/search` e `POST /contracts/:contractId/ai/ask` (membros);
+testes unitários `aiSemantic.test.ts`/`aiSemanticController.test.ts` + `aiGateway.test.ts` estendido e
+integração `ai_semantic.test.ts` (pgvector real, RBAC, filtros, cross-tenant, degradação sem chave,
+orçamento e erro de provedor); suíte backend 46 arquivos / 366 testes verdes; cobertura 5.3: 96,8%
+statements e 98,6% linhas nos arquivos novos/alterados.
+
 ## 4. Como retomar o contexto em uma nova sessão
 
 1. Leia `AGENTS.md` e este roadmap.

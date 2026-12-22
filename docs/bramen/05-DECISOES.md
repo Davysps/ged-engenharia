@@ -521,6 +521,59 @@
 
 ---
 
+## DEC-032 — Busca semântica com `pgvector` e assistente RAG com citações
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 5.3 indexa o texto OCR das revisões em chunks vetoriais e expõe busca semântica
+  e um assistente RAG estritamente ancorado nas fontes do contrato atual:
+  1. **Armazenamento vetorial:** model `DocumentChunk` (tenant-scoped por organização/contrato,
+     `documentId`/`revisionId`, `chunkIndex`, `content`, `charStart`/`charEnd` e
+     `embedding Unsupported("vector(768)")?`), extensão `vector` criada pela migration
+     `20261222150000_fase5_ai_semantic`; índice único `(revisionId, chunkIndex)` e índices por
+     contrato/documento/revisão; RLS `tenant_isolation` em `prisma/rls/fase5_ai_semantic_rls.sql` e
+     `DocumentChunk` em `TENANT_SCOPED_MODELS`.
+  2. **Gateway de embeddings:** `AiProvider.embed` (Gemini `text-embedding-004` via
+     `batchEmbedContents`, OpenAI `text-embedding-3-small` com `dimensions: 768`, Noop sem chave);
+     `AiService.embed` reutiliza feature flag efetiva, orçamento mensal em cascata e log de custo
+     (`AiUsageLog` com tokens de prompt e `costUsd`), respondendo `503 AI_NOT_CONFIGURED` sem chave,
+     `429 AI_BUDGET_EXCEEDED` no teto e `502 AI_PROVIDER_ERROR` em falha do provedor.
+  3. **Chunking e indexação:** `src/lib/ai/semantic.ts` divide o texto OCR normalizado em chunks
+     determinísticos com sobreposição (`AI_CHUNK_MAX_CHARS` padrão 1200, `AI_CHUNK_OVERLAP_CHARS`
+     padrão 150, `AI_MAX_CHUNKS_PER_REVISION` padrão 200, `AI_EMBEDDING_BATCH_SIZE` padrão 16, todos
+     com clamp) preferindo quebras de parágrafo/frase. `POST /contracts/:contractId/ai/indexing`
+     (`{ revisionId }`) exige revisão do contrato com `extractedText`, gera embeddings em lotes antes
+     da transação (falha do provedor preserva o índice anterior), substitui os chunks da revisão
+     atomicamente, grava auditoria `AI_SEMANTIC_INDEXED` e retorna contagem de chunks/lotes e custo.
+     Papéis autorizados: `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`.
+  4. **Busca semântica:** `POST /contracts/:contractId/ai/search` (`{ query, limit?, documentId?,
+     revisionId?, minSimilarity? }`, qualquer membro) usa `1 - (embedding <=> $query::vector)` em SQL
+     parametrizado com filtro obrigatório de `contractId` (reforçado pela RLS), ordem determinística e
+     devolve hits com trecho, documento, revisão e similaridade.
+  5. **Assistente RAG:** `POST /contracts/:contractId/ai/ask` (`{ question, limit?, documentId?,
+     revisionId?, minSimilarity? }`, qualquer membro) recupera até 10 chunks do contrato atual
+     (`rag.retrieve`), envia fontes numeradas ao modelo (`rag.answer`, JSON Schema
+     `{answer, citations}`) e devolve resposta com citações validadas contra as fontes realmente
+     enviadas (índices fora do intervalo/duplicados descartados; JSON inválido → `502
+     AI_RAG_INVALID_RESPONSE`). Sem fontes acima do limiar, responde que não encontrou a informação
+     sem chamar o modelo. Auditoria `AI_RAG_ANSWERED`.
+  6. **Sem vazamento e sem treino:** prompts nunca são persistidos; o contexto enviado ao provedor
+     contém apenas chunks do contrato corrente (testes cross-tenant cobrem indexação, busca, RAG e
+     filtros por `documentId`/`revisionId` de outro contrato).
+- **Racional:** `pgvector` no PostgreSQL existente evita infraestrutura vetorial adicional e mantém o
+  isolamento por RLS como defesa final; chunking determinístico com offsets permite citar trechos
+  verificáveis; respostas RAG só citam fontes efetivamente recuperadas no tenant, reduzindo alucinação
+  e vazamento entre contratos; orçamento/log compartilhados com o gateway mantêm controle de custo.
+- **Consequência:** migration `20261222150000_fase5_ai_semantic` + `prisma/rls/fase5_ai_semantic_rls.sql`;
+  `DocumentChunk` em `TENANT_SCOPED_MODELS` e no teardown de testes; novas envs `AI_CHUNK_MAX_CHARS`,
+  `AI_CHUNK_OVERLAP_CHARS`, `AI_MAX_CHUNKS_PER_REVISION`, `AI_EMBEDDING_BATCH_SIZE`,
+  `GEMINI_EMBEDDING_MODEL`, `OPENAI_EMBEDDING_MODEL`; testes unitários `aiSemantic.test.ts` e
+  `aiSemanticController.test.ts`, integração `ai_semantic.test.ts` (pgvector real, RBAC, filtros,
+  cross-tenant, degradação sem chave e orçamento) e `aiGateway.test.ts` estendido para `embed`;
+  suíte backend passa a 46 arquivos / 366 testes; cobertura 5.3: 96,8% statements e 98,6% linhas nos
+  arquivos novos/alterados.
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |

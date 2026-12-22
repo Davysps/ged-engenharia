@@ -20,6 +20,10 @@ const DEFAULT_PRICING: Record<string, AiModelPricing> = {
   'gpt-4o': { inputUsdPerMillion: 2.5, outputUsdPerMillion: 10 },
   'gpt-4.1-mini': { inputUsdPerMillion: 0.4, outputUsdPerMillion: 1.6 },
   'gpt-4.1': { inputUsdPerMillion: 2, outputUsdPerMillion: 8 },
+  'text-embedding-004': { inputUsdPerMillion: 0.025, outputUsdPerMillion: 0 },
+  'gemini-embedding-001': { inputUsdPerMillion: 0.15, outputUsdPerMillion: 0 },
+  'text-embedding-3-small': { inputUsdPerMillion: 0.02, outputUsdPerMillion: 0 },
+  'text-embedding-3-large': { inputUsdPerMillion: 0.13, outputUsdPerMillion: 0 },
 };
 
 const FALLBACK_PRICING: AiModelPricing = {

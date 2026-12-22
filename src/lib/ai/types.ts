@@ -37,11 +37,61 @@ export interface AiCompletionResult {
   model: string;
 }
 
+/** Dimensão fixa dos embeddings no pgvector (`DocumentChunk.embedding`). */
+export const AI_EMBEDDING_DIMENSIONS = 768;
+
+export interface AiEmbeddingRequest {
+  texts: string[];
+  model?: string | undefined;
+}
+
+export interface AiEmbeddingResult {
+  embeddings: number[][];
+  usage: AiUsage;
+  provider: string;
+  model: string;
+}
+
 export interface AiProvider {
   readonly name: string;
   defaultModel(): string;
+  defaultEmbeddingModel(): string;
   isConfigured(): boolean;
   complete(request: AiCompletionRequest): Promise<AiCompletionResult>;
+  embed(request: AiEmbeddingRequest): Promise<AiEmbeddingResult>;
+}
+
+/** Estimativa conservadora de tokens (usada quando o provedor não informa uso). */
+export function estimateTokenCount(texts: string[]): number {
+  let chars = 0;
+  for (const text of texts) chars += text.length;
+  return Math.max(1, Math.ceil(chars / 4));
+}
+
+export function validateEmbeddings(
+  provider: string,
+  rawVectors: unknown,
+  expectedCount: number
+): number[][] {
+  if (!Array.isArray(rawVectors) || rawVectors.length !== expectedCount) {
+    throw new AiProviderRequestError(
+      provider,
+      `Provedor retornou quantidade inesperada de embeddings (esperado ${expectedCount}).`
+    );
+  }
+  return rawVectors.map((raw) => {
+    if (!Array.isArray(raw) || raw.length !== AI_EMBEDDING_DIMENSIONS) {
+      throw new AiProviderRequestError(
+        provider,
+        `Embedding com dimensão inválida (esperado ${AI_EMBEDDING_DIMENSIONS}).`
+      );
+    }
+    const vector = raw.map((value) => Number(value));
+    if (vector.some((value) => !Number.isFinite(value))) {
+      throw new AiProviderRequestError(provider, 'Embedding contém valores não numéricos.');
+    }
+    return vector;
+  });
 }
 
 export class AiError extends Error {
