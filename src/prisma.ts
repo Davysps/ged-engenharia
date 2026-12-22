@@ -40,6 +40,9 @@ const TENANT_SCOPED_MODELS = new Set<string>([
   'AuditLog',
   'OutboundWebhook',
   'WebhookDelivery',
+  'AiUsageLog',
+  'AiExtractionSuggestion',
+  'DocumentChunk',
 ]);
 
 // Operações que aceitam `where` e recebem o filtro automático de tenant.

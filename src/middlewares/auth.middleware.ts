@@ -332,27 +332,35 @@ export const requireOrganizationMembership = async (
     return;
   }
 
-  const organizationId = req.organizationId;
+  const organizationId = req.organizationId ?? extractTenantOrganizationId(req);
   if (!organizationId) {
     res.status(400).json({ error: 'Cabeçalho x-organization-id é obrigatório para esta operação.' });
     return;
   }
 
+  const userId = req.userId;
   try {
-    const membership = await prisma.organizationMembership.findFirst({
-      where: {
-        userId: req.userId,
-        organizationId,
-      },
-    });
+    const ctx: TenantContext = {
+      userId,
+      organizationId,
+    };
+    const membership = await runWithTenant(ctx, () =>
+      prisma.organizationMembership.findFirst({
+        where: {
+          userId,
+          organizationId,
+        },
+      })
+    );
 
     if (!membership) {
       res.status(403).json({ error: 'Acesso negado: você não pertence a esta organização.' });
       return;
     }
 
+    req.organizationId = organizationId;
     req.organizationRole = membership.role;
-    next();
+    runWithTenant(ctx, next);
   } catch (error) {
     console.error('[Auth] Erro ao validar membership na organização:', error);
     res.status(500).json({ error: 'Erro ao validar acesso à organização.' });

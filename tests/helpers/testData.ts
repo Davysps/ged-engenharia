@@ -37,6 +37,9 @@ export async function purgeOrganizationsBySlugPrefix(prefix: string): Promise<vo
       await prisma.webhookDelivery.deleteMany({ where: { contractId: { in: contractIds } } });
       await prisma.outboundWebhook.deleteMany({ where: { contractId: { in: contractIds } } });
       await prisma.emailOutbox.deleteMany({ where: { contractId: { in: contractIds } } });
+      await prisma.aiExtractionSuggestion.deleteMany({ where: { contractId: { in: contractIds } } });
+      await prisma.documentChunk.deleteMany({ where: { contractId: { in: contractIds } } });
+      await prisma.aiUsageLog.deleteMany({ where: { contractId: { in: contractIds } } });
       await prisma.contractMembership.deleteMany({ where: { contractId: { in: contractIds } } });
       // Transmittals/GRDs têm FK RESTRICT com Contract e itens com Revision.
       // Destinatários e logs de distribuição caem por ON DELETE CASCADE.

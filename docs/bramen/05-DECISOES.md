@@ -2,7 +2,7 @@
 
 > Formato inspirado em ADR. Toda decisão que muda arquitetura, produto ou processo entra aqui.
 > **Status:** `aceita` · `em avaliação` · `substituída`.
-> Última atualização: 2026-12-15.
+> Última atualização: 2026-12-22.
 
 ---
 
@@ -433,6 +433,221 @@
 
 ---
 
+## DEC-030 — Gateway de IA agnóstico com Gemini, feature flag por contrato/organização e teto de custo
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Inteligência Bramen (Fase 5) acessa provedores exclusivamente por uma interface
+  `AiProvider` (`src/lib/ai/types.ts`), com `AiService` (`src/modules/ai/ai.service.ts`) como único
+  ponto de entrada para os módulos de domínio. O provedor preferido é **Gemini** (`GEMINI_API_KEY`,
+  modelo padrão `gemini-2.0-flash`), com **OpenAI** como fallback (`OPENAI_API_KEY`, modelo padrão
+  `gpt-4o-mini`, `store: false` para não retenção/treino) e `NoopProvider` quando nenhuma chave está
+  configurada. O gateway aplica:
+  1. **Feature flag efetiva:** `Contract.aiEnabled ?? Organization.aiEnabled` (ambos `false` por padrão).
+     Contrato `null` herda a organização; flag desligada lança `AI_FEATURE_DISABLED` (403) sem chamar o provedor.
+  2. **Orçamento mensal em cascata:** `Contract.aiMonthlyBudgetCents` → `Organization.aiMonthlyBudgetCents`
+     → `AI_MONTHLY_BUDGET_USD_CENTS` (padrão 5000 centavos = US$ 50). O teto é comparado ao somatório
+     do mês UTC de `AiUsageLog.costUsd` com status `SUCCESS` (micro-USD inteiro para evitar erro de
+     ponto flutuante); ao atingir, a chamada é bloqueada com `AI_BUDGET_EXCEEDED` (429) e loga `BLOCKED`
+     sem chamar o provedor.
+  3. **Log de custo obrigatório:** cada chamada grava `AiUsageLog` (tenant-scoped por contrato/organização,
+     RLS `tenant_isolation` + extensão Prisma) com `feature`, `provider`, `model`, `status`
+     (`SUCCESS`/`ERROR`/`BLOCKED`), tokens de prompt/completions/total, `costUsd` `Decimal(12,6)`
+     calculado por tabela de preços em `src/lib/ai/pricing.ts` (com overrides
+     `AI_PRICE_INPUT_USD_PER_MTOK`/`AI_PRICE_OUTPUT_USD_PER_MTOK`), latência, `requestId`, mensagem de
+     erro sanitizada e `metadata` opcional. Falha ao gravar o log nunca mascara a resposta do provedor.
+  4. **Degradação explícita:** sem chave configurada, `complete` registra `BLOCKED`/`AI_NOT_CONFIGURED`
+     e responde 503; erro/timeout do provedor (`AI_TIMEOUT_MS`, padrão 30 s) registra `ERROR` e responde
+     502 `AI_PROVIDER_ERROR` sem expor chaves. `GET /contracts/:contractId/ai/status` continua 200
+     informando `provider.configured=false`.
+  5. **API:** `GET /contracts/:contractId/ai/status` (membros), `PATCH /contracts/:contractId/ai/settings`
+     e `GET /contracts/:contractId/ai/usage` (`GESTOR`/`COORDENADOR`; filtros `status`, `feature`,
+     `from`, `to`, paginação), `GET/PATCH /organizations/:organizationId/ai-settings`
+     (`requireOrganizationMembership`; escrita `ORG_ADMIN`). Alteração de settings de contrato gera
+     auditoria `AI_SETTINGS_UPDATED`.
+  6. **Sem treino com dados do cliente:** prompts não são persistidos no log (apenas metadados
+     fornecidos pelo chamador); OpenAI recebe `store: false`; o gateway não envia dados entre tenants.
+- **Racional:** isola o domínio de um fornecedor específico (troca de provedor/modelo por env sem
+  refatoração), permite ativação gradual por consultoria/contrato e garante controle de custo antes de
+  expor IA a dados sensíveis de engenharia. Logs por chamada viabilizam rateio e evals de custo/acurácia
+  nas próximas etapas.
+- **Consequência:** novas envs `AI_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_URL`,
+  `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_API_URL`, `AI_TIMEOUT_MS`, `AI_MONTHLY_BUDGET_USD_CENTS`,
+  `AI_PRICE_INPUT_USD_PER_MTOK`, `AI_PRICE_OUTPUT_USD_PER_MTOK`; nova tabela `AiUsageLog` e campos
+  `aiEnabled`/`aiMonthlyBudgetCents` em `Organization` e `Contract` (migration
+  `20261221150000_fase5_ai_gateway` + `prisma/rls/fase5_ai_gateway_rls.sql`); `AiUsageLog` entra em
+  `TENANT_SCOPED_MODELS`; `requireOrganizationMembership` passa a ler `x-organization-id` com validação
+  de membership sob RLS. O4 respondida: gateway + Gemini como padrão, OpenAI como fallback. Testes
+  backend passam a 40 arquivos / 332 testes.
+
+---
+
+## DEC-031 — Extração de carimbo/legenda por IA com revisão humana obrigatória
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 5.2 adiciona extração assistida de campos do carimbo/legenda (`title block`) a
+  partir de `Revision.extractedText`, sem aplicar nada automaticamente ao documento:
+  1. **Catálogo canônico de campos:** `codigoDocumento`, `titulo`, `disciplina`, `projectNumber`,
+     `revisao`, `emissor`, `dataEmissao` (normalizada para `YYYY-MM-DD`, aceitando `DD/MM/YYYY`),
+     `escala` e `folha` (`src/lib/ai/extraction.ts`). Chaves desconhecidas e valores vazios são
+     ignorados; confiança fica em `[0,1]`. O texto de entrada é truncado por `AI_EXTRACTION_MAX_CHARS`
+     (padrão 12 000, clamp 500..60 000) antes de ir ao provedor.
+  2. **Sugestão persistida (`AiExtractionSuggestion`):** status `PENDING` → `ACCEPTED`/`REJECTED`,
+     tenant-scoped por contrato/organização (RLS `tenant_isolation` + extensão Prisma), guarda campos
+     propostos, `usageLogId` da chamada `stamp.extract`, revisor, data, observação e campos aplicados.
+     Nenhum prompt/texto integral é persistido na sugestão.
+  3. **API (`/contracts/:contractId/ai/extractions`):** `POST` gera a sugestão (papéis internos
+     `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`; revisão deve pertencer ao contrato; sem texto
+     OCR → `422 AI_EXTRACTION_NO_TEXT`), `GET` lista/filtra (`status`, `documentId`, `revisionId`,
+     paginação — qualquer membro do contrato), `GET /:id` detalha, `POST /:id/accept` aplica campos
+     propostos e/ou editados pelo revisor (`fields` parcial, `null`/vazio remove) ao `Document` e
+     `POST /:id/reject` encerra sem alterar o documento. Revisão já decidida → `409
+     AI_EXTRACTION_ALREADY_REVIEWED`; conflito de `codigoDocumento` no contrato → `409
+     AI_EXTRACTION_CODE_CONFLICT`; campo/data inválidos → `400 AI_EXTRACTION_INVALID_FIELDS`; resposta
+     do provedor não-JSON → `502 AI_EXTRACTION_INVALID_RESPONSE`.
+  4. **Aplicação no aceite:** `codigoDocumento`/`titulo`/`projectNumber`/`revisao` → colunas do
+     `Document` (`extractedRevision`); `disciplina` casa por código/nome com `ContractDiscipline` do
+     contrato e vincula `contractDisciplineId`; `disciplina`/`emissor`/`dataEmissao`/`escala`/`folha`
+     vão para `Document.metadata.carimbo` preservando o restante do metadata. Tudo em transação, com
+     auditoria `AI_EXTRACTION_CREATED`, `AI_EXTRACTION_ACCEPTED` e `AI_EXTRACTION_REJECTED`.
+  5. **Gateway:** a geração usa `AiService.complete({ feature: 'stamp.extract' })`, portanto herda
+     feature flag, orçamento mensal, log de custo, degradação sem chave e erros tipados da DEC-030.
+- **Racional:** carimbos de engenharia têm variações de layout e OCR ruidoso; propor com confiança e
+  exigir aceite humano elimina alteração silenciosa de metadados críticos (código/número de projeto),
+  mantém rastreabilidade de quem aprovou cada valor e permite medir acurácia por campo nas evals.
+- **Consequência:** migration `20261222120000_fase5_ai_extraction` + `prisma/rls/fase5_ai_extraction_rls.sql`;
+  `AiExtractionSuggestion` em `TENANT_SCOPED_MODELS`; nova env `AI_EXTRACTION_MAX_CHARS`; testes
+  backend passam a 43 arquivos / 347 testes (unit `aiExtraction.test.ts`/`aiExtractionController.test.ts`
+  e integração `ai_extraction.test.ts`, incluindo cross-tenant e degradação).
+
+---
+
+## DEC-032 — Busca semântica com `pgvector` e assistente RAG com citações
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 5.3 indexa o texto OCR das revisões em chunks vetoriais e expõe busca semântica
+  e um assistente RAG estritamente ancorado nas fontes do contrato atual:
+  1. **Armazenamento vetorial:** model `DocumentChunk` (tenant-scoped por organização/contrato,
+     `documentId`/`revisionId`, `chunkIndex`, `content`, `charStart`/`charEnd` e
+     `embedding Unsupported("vector(768)")?`), extensão `vector` criada pela migration
+     `20261222150000_fase5_ai_semantic`; índice único `(revisionId, chunkIndex)` e índices por
+     contrato/documento/revisão; RLS `tenant_isolation` em `prisma/rls/fase5_ai_semantic_rls.sql` e
+     `DocumentChunk` em `TENANT_SCOPED_MODELS`.
+  2. **Gateway de embeddings:** `AiProvider.embed` (Gemini `text-embedding-004` via
+     `batchEmbedContents`, OpenAI `text-embedding-3-small` com `dimensions: 768`, Noop sem chave);
+     `AiService.embed` reutiliza feature flag efetiva, orçamento mensal em cascata e log de custo
+     (`AiUsageLog` com tokens de prompt e `costUsd`), respondendo `503 AI_NOT_CONFIGURED` sem chave,
+     `429 AI_BUDGET_EXCEEDED` no teto e `502 AI_PROVIDER_ERROR` em falha do provedor.
+  3. **Chunking e indexação:** `src/lib/ai/semantic.ts` divide o texto OCR normalizado em chunks
+     determinísticos com sobreposição (`AI_CHUNK_MAX_CHARS` padrão 1200, `AI_CHUNK_OVERLAP_CHARS`
+     padrão 150, `AI_MAX_CHUNKS_PER_REVISION` padrão 200, `AI_EMBEDDING_BATCH_SIZE` padrão 16, todos
+     com clamp) preferindo quebras de parágrafo/frase. `POST /contracts/:contractId/ai/indexing`
+     (`{ revisionId }`) exige revisão do contrato com `extractedText`, gera embeddings em lotes antes
+     da transação (falha do provedor preserva o índice anterior), substitui os chunks da revisão
+     atomicamente, grava auditoria `AI_SEMANTIC_INDEXED` e retorna contagem de chunks/lotes e custo.
+     Papéis autorizados: `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`.
+  4. **Busca semântica:** `POST /contracts/:contractId/ai/search` (`{ query, limit?, documentId?,
+     revisionId?, minSimilarity? }`, qualquer membro) usa `1 - (embedding <=> $query::vector)` em SQL
+     parametrizado com filtro obrigatório de `contractId` (reforçado pela RLS), ordem determinística e
+     devolve hits com trecho, documento, revisão e similaridade.
+  5. **Assistente RAG:** `POST /contracts/:contractId/ai/ask` (`{ question, limit?, documentId?,
+     revisionId?, minSimilarity? }`, qualquer membro) recupera até 10 chunks do contrato atual
+     (`rag.retrieve`), envia fontes numeradas ao modelo (`rag.answer`, JSON Schema
+     `{answer, citations}`) e devolve resposta com citações validadas contra as fontes realmente
+     enviadas (índices fora do intervalo/duplicados descartados; JSON inválido → `502
+     AI_RAG_INVALID_RESPONSE`). Sem fontes acima do limiar, responde que não encontrou a informação
+     sem chamar o modelo. Auditoria `AI_RAG_ANSWERED`.
+  6. **Sem vazamento e sem treino:** prompts nunca são persistidos; o contexto enviado ao provedor
+     contém apenas chunks do contrato corrente (testes cross-tenant cobrem indexação, busca, RAG e
+     filtros por `documentId`/`revisionId` de outro contrato).
+- **Racional:** `pgvector` no PostgreSQL existente evita infraestrutura vetorial adicional e mantém o
+  isolamento por RLS como defesa final; chunking determinístico com offsets permite citar trechos
+  verificáveis; respostas RAG só citam fontes efetivamente recuperadas no tenant, reduzindo alucinação
+  e vazamento entre contratos; orçamento/log compartilhados com o gateway mantêm controle de custo.
+- **Consequência:** migration `20261222150000_fase5_ai_semantic` + `prisma/rls/fase5_ai_semantic_rls.sql`;
+  `DocumentChunk` em `TENANT_SCOPED_MODELS` e no teardown de testes; novas envs `AI_CHUNK_MAX_CHARS`,
+  `AI_CHUNK_OVERLAP_CHARS`, `AI_MAX_CHUNKS_PER_REVISION`, `AI_EMBEDDING_BATCH_SIZE`,
+  `GEMINI_EMBEDDING_MODEL`, `OPENAI_EMBEDDING_MODEL`; testes unitários `aiSemantic.test.ts` e
+  `aiSemanticController.test.ts`, integração `ai_semantic.test.ts` (pgvector real, RBAC, filtros,
+  cross-tenant, degradação sem chave e orçamento) e `aiGateway.test.ts` estendido para `embed`;
+  suíte backend passa a 46 arquivos / 366 testes; cobertura 5.3: 96,8% statements e 98,6% linhas nos
+  arquivos novos/alterados.
+
+---
+
+## DEC-033 — Inteligência documental: MDR, resumo de diferenças, pré-flight de GRD, consolidação de comentários e copilot do portfólio
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 5.4 adiciona cinco recursos assistivos sobre dados reais e tenant-scoped do
+  contrato, todos passando pelo gateway (`AiService.complete`, herdam flag/orçamento/log/degradação
+  da DEC-030), sem novas tabelas ou migrations:
+  1. **Lib pura (`src/lib/ai/insights.ts`):** diff de linhas determinístico (`computeLineDiff` com
+     LCS até 250 000 células, fallback prefixo/sufixo, entrada limitada a 2000 linhas, saída limitada
+     por `AI_DIFF_MAX_LINES` padrão 400 / `AI_DIFF_MAX_CHARS` padrão 12000 com clamp), estatísticas
+     e snapshot do MDR (`buildMdrStats`, limite `AI_MDR_MAX_DOCUMENTS` padrão 300, clamp 1..1000),
+     checks determinísticos do pré-flight de GRD (`runGrdPreflightChecks`), prompts/JSON Schemas e
+     parsers tolerantes que descartam alucinações (códigos de documento fora do snapshot no MDR,
+     `approvalId` desconhecidos na consolidação de comentários, citações inválidas no RAG) e
+     erros tipados (`AiInsightsError`, `AiInsightsInvalidResponseError` 502,
+     `AiCopilotUnsupportedQueryError` 422, `AiCopilotInvalidQueryError` 422,
+     `AiCopilotForbiddenQueryError` 403).
+  2. **MDR inteligente:** `POST /contracts/:contractId/ai/mdr/analysis` (papéis internos
+     `GESTOR`/`COORDENADOR`/`ENGENHEIRO`/`DOC_CONTROL`; feature `mdr.analyze`) monta o snapshot
+     determinístico do contrato (documentos, revisão atual, último carimbo e pendências), calcula
+     estatísticas e pede parecer `{summary, issues, recommendations}`; issues com código fora do
+     snapshot são descartadas e contadas em `ignoredIssues`. Contrato sem documentos →
+     `422 AI_MDR_NO_DOCUMENTS` sem chamar o modelo. Auditoria `AI_MDR_ANALYZED`.
+  3. **Resumo de diferenças:** `POST /contracts/:contractId/ai/revisions/diff-summary`
+     (`{ baseRevisionId, targetRevisionId }`, papéis internos; feature `diff.summary`) exige revisões
+     distintas do mesmo documento e com `extractedText` (`404 AI_DIFF_REVISION_NOT_FOUND`,
+     `422 AI_DIFF_DIFFERENT_DOCUMENT`, `422 AI_DIFF_NO_TEXT`); o diff é calculado no servidor e o
+     modelo apenas resume as linhas alteradas em `{summary, changes[{type, description}]}` (tipos
+     normalizados para `ADDED`/`REMOVED`/`MODIFIED`/`IMPACT`, máximo 20). Auditoria
+     `AI_DIFF_SUMMARIZED`.
+  4. **Pré-flight de GRD:** `POST /contracts/:contractId/ai/grds/preflight` (papéis internos; feature
+     `grd.preflight`) reproduz as travas do gatekeeper real de emissão em checks determinísticos
+     (`REVISION_NOT_FOUND`, `REVISION_NOT_APPROVED` erro; `PENDING_APPROVAL`, `NO_OCR_TEXT`,
+     `REVISION_ALREADY_EMITTED`, `DUPLICATE_REVISION`, `SUPERSEDED_TRANSMITTAL_NOT_FOUND`,
+     `TRANSMITTAL_ALREADY_SUPERSEDED`, `SUPERSEDED_PAIR_INVALID`, `SUPERSEDED_SELF`,
+     `SUPERSEDED_REVISION_NOT_FOUND`, `SUPERSEDED_DOCUMENT_MISMATCH`, `INVALID_DUE_AT`,
+     `NO_RECIPIENTS`), e a IA gera apenas parecer/recomendações. `ready` é sempre `errorCount === 0`
+     calculado no servidor, nunca derivado do modelo; revisões/GRDs de outro contrato são tratados
+     como inexistentes (`REVISION_NOT_FOUND`/`SUPERSEDED_TRANSMITTAL_NOT_FOUND`) e nunca vão ao
+     prompt. Auditoria `AI_GRD_PREFLIGHT`.
+  5. **Consolidação de comentários:** `POST /contracts/:contractId/ai/revisions/comments/consolidate`
+     (`{ revisionId }`, papéis internos; feature `comments.consolidate`) envia até 50 carimbos com
+     comentário (cada um truncado em 4000 caracteres) da revisão no contrato atual, com estágio,
+     status, revisor e data, e recebe grupos `{theme, summary, actionItems, approvalIds}`; citações
+     de `approvalId` desconhecidos são descartadas e grupos sem citação válida são removidos
+     (`ignoredCitations`). Revisão de outro contrato → `404 AI_COMMENTS_REVISION_NOT_FOUND`; sem
+     comentários → `422 AI_COMMENTS_NO_COMMENTS`. Auditoria `AI_COMMENTS_CONSOLIDATED`.
+  6. **Copilot do portfólio:** `POST /contracts/:contractId/ai/copilot/query` (`{ question }`,
+     qualquer membro do contrato; feature `copilot.classify`) usa catálogo fechado de intents
+     (`portfolio.overview`, `approvals.pending`, `grds.pending_ack`, `documents.status_summary`) com
+     parâmetros validados por Zod strict (sem SQL livre, `intent: unsupported` →
+     `422 AI_COPILOT_UNSUPPORTED_QUERY`). O modelo só classifica a pergunta; os dados são consultados
+     no servidor exclusivamente nos contratos em que o usuário tem `ContractMembership` dentro da
+     organização do contrato da rota (RLS reforça); `contractId` fora desse conjunto →
+     `403 AI_COPILOT_FORBIDDEN` sem consultar dados. Resposta textual é montada de forma
+     determinística (`buildCopilotAnswer`). Auditoria `AI_COPILOT_QUERIED`.
+  7. **Evals e meta de acurácia:** documentadas em `docs/bramen/EVALS-IA.md` (conjunto dourado por
+     tarefa, métricas, metas mínimas e procedimento de execução/regressão); os testes automatizados
+     cobrem o contrato determinístico de cada recurso e o não-vazamento cross-tenant.
+- **Racional:** separar o cálculo determinístico (diff, estatísticas, checks de gatekeeper, consultas
+  SQL, resposta textual) da inferência do modelo reduz alucinação e mantém a decisão final no
+  servidor; o copilot com catálogo fechado elimina superfície de injeção de SQL e de acesso
+  cross-tenant; a consolidação e o pré-flight dão ganho operacional sem alterar estados por si só.
+- **Consequência:** novos arquivos `src/lib/ai/insights.ts`, `src/modules/ai/aiInsights.service.ts`,
+  `src/modules/ai/aiInsights.controller.ts`, schemas/rotas em `src/modules/ai/ai.schemas.ts` e
+  `ai.routes.ts`, erros mapeados em `handleAiError`; novas envs `AI_MDR_MAX_DOCUMENTS`,
+  `AI_DIFF_MAX_LINES` e `AI_DIFF_MAX_CHARS`; nenhuma tabela/migration nova; testes unitários
+  `aiInsights.test.ts`/`aiInsightsController.test.ts` e integração `ai_insights.test.ts` (servidor
+  Gemini local real, RBAC, cross-tenant em todas as rotas, catálogo do copilot, degradação sem chave
+  e orçamento); suíte backend passa a 49 arquivos / 391 testes; cobertura 5.4: 97,6% statements e
+  98,9% linhas nos arquivos novos/alterados; `docs/bramen/EVALS-IA.md` publicado como evidência do
+  gate.
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |
@@ -440,7 +655,7 @@
 | O1 | ~~Provedor de e-mail transacional~~ | 1/4 | ✅ AWS SES (DEC-015; Resend como fallback pela mesma interface) |
 | O2 | ~~Dados legados a migrar~~ | 1 | ✅ Backfill do banco atual (DEC-016) |
 | O3 | Estratégia DWG/DXF | 3/4 | 🔄 DXF viewer nativo entregue (DEC-025); conversão DWG/ODA no worker permanece em aberto |
-| O4 | Provedor de IA e orçamento | 5 | OpenAI · Gemini · Azure · chave do cliente |
+| O4 | ~~Provedor de IA e orçamento~~ | 5 | ✅ Gateway agnóstico + Gemini (padrão) com fallback OpenAI; feature flag por organização/contrato + caps mensais e log de custo por chamada (DEC-030) |
 | O5 | Gateway de pagamento | 8 | Stripe · Asaas · Pagar.me |
 | O6 | Alvo de deploy | 8 | ECS Fargate + CloudFront · PaaS |
 | O7 | Provedor ICP-Brasil | pós-MVP | Clicksign · D4Sign · outro |
