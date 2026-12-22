@@ -112,6 +112,35 @@ describe('MailProvider (DEC-015)', () => {
     }
   });
 
+  it('ResendMailProvider respeita from e reply_to white-label da organização', async () => {
+    process.env.MAIL_PROVIDER = 'resend';
+    process.env.RESEND_API_KEY = 're_test_key';
+    process.env.RESEND_FROM_ADDRESS = 'nao-responda@bramen.test';
+    process.env.RESEND_API_URL = 'https://resend.local/emails';
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ id: 'msg_2' }), { status: 200 }));
+    try {
+      const provider = getMailProvider();
+      await provider.send({
+        to: 'cliente@exemplo.com',
+        subject: 'Assunto',
+        text: 'texto',
+        html: '<p>texto</p>',
+        from: 'Equipe Alfa <docs@alfa.com.br>',
+        replyTo: 'resposta@alfa.com.br',
+      });
+      const [, init] = fetchMock.mock.calls[0]!;
+      expect(JSON.parse(String((init as RequestInit).body))).toMatchObject({
+        from: 'Equipe Alfa <docs@alfa.com.br>',
+        reply_to: 'resposta@alfa.com.br',
+      });
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it('ResendMailProvider propaga erro HTTP sem fingir envio', async () => {
     process.env.MAIL_PROVIDER = 'resend';
     process.env.RESEND_API_KEY = 're_test_key';
@@ -141,6 +170,28 @@ describe('MailProvider (DEC-015)', () => {
     const provider = getMailProvider();
     expect(provider).toBeInstanceOf(SesMailProvider);
     expect(provider.name).toBe('ses');
+  });
+
+  it('SesMailProvider usa from/replyTo white-label quando fornecidos', async () => {
+    process.env.MAIL_PROVIDER = 'ses';
+    process.env.SES_FROM_ADDRESS = 'nao-responda@bramen.test';
+    const provider = getMailProvider() as SesMailProvider;
+    const sendMock = vi.fn().mockResolvedValue({});
+    (provider as unknown as { client: { send: typeof sendMock } }).client = { send: sendMock };
+
+    await provider.send({
+      to: 'cliente@exemplo.com',
+      subject: 'Assunto',
+      text: 'texto',
+      html: '<p>texto</p>',
+      from: 'Equipe Alfa <docs@alfa.com.br>',
+      replyTo: 'resposta@alfa.com.br',
+    });
+
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    const command = sendMock.mock.calls[0]![0] as { input: Record<string, unknown> };
+    expect(command.input.FromEmailAddress).toBe('Equipe Alfa <docs@alfa.com.br>');
+    expect(command.input.ReplyToAddresses).toEqual(['resposta@alfa.com.br']);
   });
 
   it('generateInvitationToken gera 32 bytes em base64url e hash SHA-256 ', () => {

@@ -648,6 +648,59 @@
 
 ---
 
+## DEC-034 — Branding white-label por organização e remetente de e-mail
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 6.1 usa `Organization.branding` (JSON já existente, ADR-010) como fonte única de
+  branding por organização, sem migration:
+  1. **Lib pura (`src/lib/branding.ts`):** schema Zod strict com limites (`logoUrl` http(s) sem
+     credenciais até 2048, cores `#RRGGBB` normalizadas em maiúscula, e-mails até 254 em minúsculas,
+     `portalTitle`/`senderName` 120, `footerText` 500), defaults da marca Bramen Docs
+     (`#0B2230`/`#0F766E`), merge parcial (`null`/vazio limpa, ausente preserva), leitura tolerante
+     de dados legados (`resolveBranding`), projeção pública (`toPublicBranding`) que exclui
+     remetente/reply-to e sanitização de nome de remetente contra injeção de cabeçalhos.
+  2. **API autenticada:** `GET /organizations/:organizationId/branding` (qualquer membro, via
+     `requireOrganizationMembership`) e `PUT /organizations/:organizationId/branding` (apenas
+     `ORG_ADMIN`; `403 BRANDING_FORBIDDEN`; validação inválida `400 BRANDING_INVALID` com lista de
+     issues). Como `AuditLog` é contract-scoped e branding é da organização, a trilha fica em
+     `Organization.settings.brandingAudit` (últimas 20 entradas com ação, data, usuário e campos) e em
+     log estruturado `ORGANIZATION_BRANDING_UPDATED`.
+  3. **API pública:** `GET /public/branding/:slug` resolve somente organização ativa
+     (`adminBootstrap.resolveActiveOrganizationBrandingBySlug`) e devolve apenas campos públicos
+     (`organizationName`, `slug`, `logoUrl`, `primaryColor`, `secondaryColor`, `portalTitle`,
+     `footerText`, `supportEmail`); slug inexistente/inválido/inativo → `404 BRANDING_NOT_FOUND`.
+  4. **Remetente de e-mail:** `MailMessage` ganha `from`/`replyTo` opcionais; SES (`FromEmailAddress`/
+     `ReplyToAddresses`) e Resend (`from`/`reply_to`) respeitam o override; `EmailOutboxService`
+     resolve o remetente da organização dona do e-mail (`senderName ?? nome <senderEmail>`,
+     `replyTo ?? senderEmail`) com cache por lote e fallback para o remetente global quando
+     `senderEmail` não está configurado.
+  5. **Frontend:** `lib/branding.ts` (slug por `?org=` ou subdomínio via `VITE_BRANDING_BASE_DOMAIN`,
+     variáveis CSS `--brand-primary`/`--brand-secondary`), `branding.service.ts`,
+     `BrandingContext`/`useBranding` (organização ativa quando autenticado; público por slug quando
+     anônimo), aplicação de logo/título/cores/rodapé em login, `AuthShell`, portal do cliente,
+     dashboard e layout do contrato, e página `/organizacao/branding` (ORG_ADMIN) com formulário,
+     preview, estados de erro/sucesso e link no dashboard.
+- **Racional:** reutilizar o JSON `Organization.branding` evita migration e mantém o white-label
+  isolado por tenant; a projeção pública separada impede vazamento de configurações internas de
+  remetente; o remetente resolvido no processador da outbox mantém o envio assíncrono sem acoplar os
+  fluxos de negócio; a trilha em `settings.brandingAudit` preserva auditabilidade sem alterar o
+  modelo contract-scoped de `AuditLog`.
+- **Consequência:** novos arquivos `src/lib/branding.ts`,
+  `src/modules/organizations/organizationBranding.controller.ts`,
+  `src/modules/organizations/publicBranding.routes.ts`,
+  `ged-frontend/src/lib/branding.ts`, `ged-frontend/src/services/branding.service.ts`,
+  `ged-frontend/src/contexts/BrandingContext.tsx`,
+  `ged-frontend/src/features/organization/pages/BrandingSettingsPage.tsx`; alterações em
+  `organization.routes.ts`, `app.ts`, `adminBootstrap.ts`, `mailProvider.ts`,
+  `emailOutbox.service.ts`, `App.tsx`, `LoginForm.tsx`, `AuthShell.tsx`, `PortalHome.tsx`,
+  `Dashboard.tsx` e `ContractLayout.tsx`; nova env opcional `VITE_BRANDING_BASE_DOMAIN`; testes
+  unitários `branding.test.ts`, `brandingController.test.ts`, `mailProvider.test.ts` e
+  `emailOutbox.test.ts` estendidos; integração `organization_branding.test.ts`; frontend
+  `tests/branding/branding.test.tsx`; cobertura backend dos arquivos alterados ≥ 87% statements/lines
+  (novos: 97,5% `lib/branding`, 100% `organizationBranding.controller`).
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |

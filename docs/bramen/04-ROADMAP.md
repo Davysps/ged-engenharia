@@ -27,7 +27,7 @@
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Concluída** | `feat/fase-4-workflow-grd` (mergeada em `d1f26ee`) |
 | 5 | Inteligência Bramen (IA) | **Concluída** | `feat/fase-5-inteligencia-ia` (mergeada em `7485e6c`) |
-| 6 | White-label, colaboração e mobilidade | Não iniciada | — |
+| 6 | White-label, colaboração e mobilidade | **Em andamento** | `feat/fase-6-white-label-colaboracao-mobilidade` |
 | 7 | Analytics e Planejamento | Não iniciada | — |
 | 8 | Comercialização e Operação | Não iniciada | — |
 | 9 | Piloto e go-to-market | Contínua | — |
@@ -287,8 +287,13 @@ cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (n
 (etapas 4.1–4.4) e **mergeada na `main` em 2026-12-21** (`d1f26ee`).
 
 **Fase 5 — concluída e mergeada na `main` em 2026-12-22 (`7485e6c`)** (O4 respondida: gateway
-agnóstico + Gemini com fallback OpenAI; DEC-030). A próxima fase é a Fase 6 — White-label,
-colaboração e mobilidade.
+agnóstico + Gemini com fallback OpenAI; DEC-030).
+
+**Fase 6 — em andamento na branch `feat/fase-6-white-label-colaboracao-mobilidade`.** Etapa 6.1
+concluída (branding white-label por organização, branding público por slug, remetente de e-mail por
+organização na outbox, aplicação no login/portal/dashboard/layout e página `/organizacao/branding`;
+DEC-034). Próximas etapas: 6.2 PWA e QR de verificação, 6.3 onboarding wizard e 6.4 colaboração em
+tempo real.
 Etapa 5.1 concluída: gateway de IA agnóstico (`src/lib/ai/*`: interface `AiProvider`, Gemini padrão,
 OpenAI fallback, Noop na ausência de chave), feature flag efetiva por contrato/organização
 (`contract.aiEnabled ?? organization.aiEnabled`), orçamento mensal em cascata

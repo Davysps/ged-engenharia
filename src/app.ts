@@ -23,6 +23,7 @@ import workflowTemplateRoutes from './modules/workflowTemplates/workflowTemplate
 import webhookRoutes from './modules/webhooks/webhook.routes';
 import aiRoutes from './modules/ai/ai.routes';
 import internalRoutes from './modules/internal/internal.routes';
+import publicBrandingRoutes from './modules/organizations/publicBranding.routes';
 
 dotenv.config();
 
@@ -134,6 +135,9 @@ export function createApp() {
 
   // Fase 5.1: Gateway de IA por contrato (feature flag, orçamento e uso)
   app.use('/contracts/:contractId/ai', aiRoutes);
+
+  // Fase 6.1: branding público white-label por slug (login/portal)
+  app.use('/public', publicBrandingRoutes);
 
   // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
   app.use('/contracts', contractRoutes);

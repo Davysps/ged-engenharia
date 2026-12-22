@@ -14,6 +14,7 @@ import {
 import { brand } from '../../../lib/brand';
 import { getApiErrorMessage } from '../../../lib/errors';
 import { useAuth } from '../../../contexts/AuthContext';
+import { useBranding } from '../../../contexts/BrandingContext';
 import {
   portalRoleLabel,
   portalService,
@@ -26,7 +27,9 @@ import { usePortalEvents } from '../hooks/usePortalEvents';
 
 export function PortalHome() {
   const { user, logout } = useAuth();
+  const { branding } = useBranding();
   const navigate = useNavigate();
+  const primaryColor = branding?.primaryColor ?? '#2563eb';
 
   const [clients, setClients] = useState<PortalClient[]>([]);
   const [inbox, setInbox] = useState<PortalInboxResult | null>(null);
@@ -123,12 +126,24 @@ export function PortalHome() {
       <header className="bg-white border-b border-gray-100">
         <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-blue-600 rounded-lg">
-              <Building2 className="w-6 h-6 text-white" />
+            <div className="p-2.5 rounded-lg" style={{ backgroundColor: primaryColor }}>
+              {branding?.logoUrl ? (
+                <img
+                  src={branding.logoUrl}
+                  alt={`Logo ${branding.organizationName}`}
+                  className="w-6 h-6 object-contain rounded bg-white/90 p-0.5"
+                />
+              ) : (
+                <Building2 className="w-6 h-6 text-white" />
+              )}
             </div>
             <div>
-              <p className="text-lg font-bold text-gray-800 leading-tight">{brand.product}</p>
-              <p className="text-xs text-gray-500">Portal do cliente</p>
+              <p className="text-lg font-bold text-gray-800 leading-tight">
+                {branding?.portalTitle ?? brand.product}
+              </p>
+              <p className="text-xs text-gray-500">
+                Portal do cliente{branding ? ` — ${branding.organizationName}` : ''}
+              </p>
             </div>
           </div>
 
@@ -333,6 +348,11 @@ export function PortalHome() {
           ))}
         </div>
       </main>
+      {branding?.footerText && (
+        <footer className="max-w-6xl mx-auto px-6 pb-8 text-xs text-gray-400">
+          {branding.footerText}
+        </footer>
+      )}
     </div>
   );
 }

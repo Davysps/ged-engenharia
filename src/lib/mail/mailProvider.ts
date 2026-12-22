@@ -5,6 +5,9 @@ export interface MailMessage {
   subject: string;
   text: string;
   html: string;
+  /** Fase 6.1: remetente white-label da organização (fallback global do provedor). */
+  from?: string;
+  replyTo?: string | null;
 }
 
 export interface MailProvider {
@@ -57,11 +60,12 @@ export class ResendMailProvider implements MailProvider {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: this.fromAddress,
+        from: message.from ?? this.fromAddress,
         to: [message.to],
         subject: message.subject,
         text: message.text,
         html: message.html,
+        ...(message.replyTo ? { reply_to: message.replyTo } : {}),
       }),
     });
 
@@ -99,8 +103,9 @@ export class SesMailProvider implements MailProvider {
     const { SendEmailCommand } = require('@aws-sdk/client-sesv2');
     await this.client.send(
       new SendEmailCommand({
-        FromEmailAddress: this.fromAddress,
+        FromEmailAddress: message.from ?? this.fromAddress,
         Destination: { ToAddresses: [message.to] },
+        ...(message.replyTo ? { ReplyToAddresses: [message.replyTo] } : {}),
         Content: {
           Simple: {
             Subject: { Data: message.subject, Charset: 'UTF-8' },

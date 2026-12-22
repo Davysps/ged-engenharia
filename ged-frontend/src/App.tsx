@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { OrganizationProvider } from './contexts/OrganizationContext';
+import { BrandingProvider } from './contexts/BrandingContext';
 import { LoginForm } from './features/auth/components/LoginForm';
 import { ForgotPasswordPage } from './features/auth/pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './features/auth/pages/ResetPasswordPage';
@@ -21,6 +22,7 @@ import { ClientDetail } from './features/clients/pages/ClientDetail';
 import { PortalHome } from './features/portal/pages/PortalHome';
 import { PortalDocumentPage } from './features/portal/pages/PortalDocumentPage';
 import { DocumentTypesPage } from './features/documentTypes/pages/DocumentTypesPage';
+import { BrandingSettingsPage } from './features/organization/pages/BrandingSettingsPage';
 
 // 1. Nosso "Guarda de Trânsito": Protege rotas que exigem login
 function PrivateRoute({ children }: { children: ReactNode }) {
@@ -88,6 +90,16 @@ function AppRoutes() {
           <PrivateRoute>
             <PortalDocumentPage />
           </PrivateRoute>
+        }
+      />
+
+      {/* Fase 6.1: configuração de branding white-label da organização */}
+      <Route
+        path="/organizacao/branding"
+        element={
+          <InternalRoute>
+            <BrandingSettingsPage />
+          </InternalRoute>
         }
       />
 
@@ -164,7 +176,9 @@ export default function App() {
     <AuthProvider>
       <OrganizationProvider>
         <Router>
-          <AppRoutes />
+          <BrandingProvider>
+            <AppRoutes />
+          </BrandingProvider>
         </Router>
       </OrganizationProvider>
     </AuthProvider>

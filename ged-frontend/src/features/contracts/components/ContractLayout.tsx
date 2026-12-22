@@ -3,6 +3,7 @@ import { useParams, Outlet, Link, useLocation } from 'react-router-dom';
 import { ContractProvider, useContract } from '../../../contexts/ContractContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { useBranding } from '../../../contexts/BrandingContext';
 import { brand } from '../../../lib/brand';
 import {
   LayoutDashboard,
@@ -23,6 +24,7 @@ const ContractLayoutInner: React.FC = () => {
   // PATCH 10.4: Isolamento do Portal do Cliente — o ator externo (isClient)
   // não pode ver abas de processos internos (Planejamento/Gestão/Aprovações).
   const { user } = useAuth();
+  const { branding } = useBranding();
   const isClient = user?.isClient === true;
   // Etapa 2.6: Permissões RBAC para o menu de navegação.
   const { canViewApprovals, canManagePlanning, canManageUsers } = usePermissions();
@@ -116,15 +118,36 @@ const ContractLayoutInner: React.FC = () => {
           <div className="flex items-center justify-between gap-4 h-16">
             {/* Identidade da Marca (ÉPICO 8: Refinamento Visual) */}
             <div className="flex items-center gap-3 shrink-0 pr-4 border-r border-gray-200 mr-4">
-              <span className="flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-[#0B2230] to-[#12566B] text-white shadow-md shadow-slate-300 shrink-0">
-                <Cloud className="w-5.5 h-5.5" />
+              <span
+                className="flex items-center justify-center w-10 h-10 rounded-xl text-white shadow-md shadow-slate-300 shrink-0 overflow-hidden"
+                style={{
+                  background: `linear-gradient(135deg, ${branding?.primaryColor ?? '#0B2230'}, ${
+                    branding?.secondaryColor ?? '#12566B'
+                  })`,
+                }}
+              >
+                {branding?.logoUrl ? (
+                  <img
+                    src={branding.logoUrl}
+                    alt={`Logo ${branding.organizationName}`}
+                    className="w-7 h-7 object-contain rounded bg-white/90 p-0.5"
+                  />
+                ) : (
+                  <Cloud className="w-5.5 h-5.5" />
+                )}
               </span>
               <div className="leading-tight">
                 <span className="block text-base font-extrabold tracking-tight text-gray-900">
-                  {brand.productLead} <span className="text-emerald-600">{brand.productTail}</span>
+                  {branding ? (
+                    branding.portalTitle
+                  ) : (
+                    <>
+                      {brand.productLead} <span className="text-emerald-600">{brand.productTail}</span>
+                    </>
+                  )}
                 </span>
                 <span className="block text-[10px] font-semibold uppercase tracking-widest text-gray-400">
-                  {brand.tagline}
+                  {branding?.organizationName ?? brand.tagline}
                 </span>
               </div>
             </div>

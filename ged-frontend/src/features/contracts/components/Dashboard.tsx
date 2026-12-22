@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { api } from '../../../lib/axios';
-import { Building2, FolderKanban, FolderOpen, LogOut } from 'lucide-react';
+import { Building2, FolderKanban, FolderOpen, LogOut, Palette } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { OrganizationSelector } from './OrganizationSelector';
+import { useOrganization } from '../../../contexts/OrganizationContext';
+import { useBranding } from '../../../contexts/BrandingContext';
 
 // ── Estrutura da Árvore Hierárquica (ÉPICO 9): Cliente > Projeto > Contrato ──
 
@@ -30,6 +32,9 @@ interface ClientNode {
 
 export function Dashboard() {
   const { user, logout } = useAuth();
+  const { activeOrganization } = useOrganization();
+  const { branding } = useBranding();
+  const primaryColor = branding?.primaryColor ?? '#2563eb';
   const [clientes, setClientes] = useState<ClientNode[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -55,11 +60,21 @@ export function Dashboard() {
       {/* Cabeçalho */}
       <header className="max-w-7xl mx-auto flex justify-between items-center mb-10 bg-white p-6 rounded-xl shadow-sm border border-gray-100">
         <div className="flex items-center gap-4">
-          <div className="p-3 bg-blue-600 rounded-lg">
-            <Building2 className="w-6 h-6 text-white" />
+          <div className="p-3 rounded-lg" style={{ backgroundColor: primaryColor }}>
+            {branding?.logoUrl ? (
+              <img
+                src={branding.logoUrl}
+                alt={`Logo ${branding.organizationName}`}
+                className="w-6 h-6 object-contain rounded bg-white/90 p-0.5"
+              />
+            ) : (
+              <Building2 className="w-6 h-6 text-white" />
+            )}
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-gray-800">Meus Contratos</h1>
+            <h1 className="text-2xl font-bold text-gray-800">
+              {branding?.portalTitle ?? 'Meus Contratos'}
+            </h1>
             <p className="text-gray-500 text-sm">Bem-vindo(a), {user?.nome}</p>
           </div>
         </div>
@@ -74,6 +89,16 @@ export function Dashboard() {
             <Building2 className="w-5 h-5" />
             Clientes
           </Link>
+
+          {activeOrganization?.role === 'ORG_ADMIN' && (
+            <Link
+              to="/organizacao/branding"
+              className="flex items-center gap-2 px-4 py-2 text-slate-600 hover:bg-slate-100 font-medium rounded-lg transition"
+            >
+              <Palette className="w-5 h-5" />
+              Branding
+            </Link>
+          )}
 
           <button
             onClick={logout}
