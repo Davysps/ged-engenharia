@@ -2,7 +2,7 @@
 
 > Formato inspirado em ADR. Toda decisão que muda arquitetura, produto ou processo entra aqui.
 > **Status:** `aceita` · `em avaliação` · `substituída`.
-> Última atualização: 2026-12-15.
+> Última atualização: 2026-12-22.
 
 ---
 
@@ -433,6 +433,54 @@
 
 ---
 
+## DEC-030 — Gateway de IA agnóstico com Gemini, feature flag por contrato/organização e teto de custo
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Inteligência Bramen (Fase 5) acessa provedores exclusivamente por uma interface
+  `AiProvider` (`src/lib/ai/types.ts`), com `AiService` (`src/modules/ai/ai.service.ts`) como único
+  ponto de entrada para os módulos de domínio. O provedor preferido é **Gemini** (`GEMINI_API_KEY`,
+  modelo padrão `gemini-2.0-flash`), com **OpenAI** como fallback (`OPENAI_API_KEY`, modelo padrão
+  `gpt-4o-mini`, `store: false` para não retenção/treino) e `NoopProvider` quando nenhuma chave está
+  configurada. O gateway aplica:
+  1. **Feature flag efetiva:** `Contract.aiEnabled ?? Organization.aiEnabled` (ambos `false` por padrão).
+     Contrato `null` herda a organização; flag desligada lança `AI_FEATURE_DISABLED` (403) sem chamar o provedor.
+  2. **Orçamento mensal em cascata:** `Contract.aiMonthlyBudgetCents` → `Organization.aiMonthlyBudgetCents`
+     → `AI_MONTHLY_BUDGET_USD_CENTS` (padrão 5000 centavos = US$ 50). O teto é comparado ao somatório
+     do mês UTC de `AiUsageLog.costUsd` com status `SUCCESS` (micro-USD inteiro para evitar erro de
+     ponto flutuante); ao atingir, a chamada é bloqueada com `AI_BUDGET_EXCEEDED` (429) e loga `BLOCKED`
+     sem chamar o provedor.
+  3. **Log de custo obrigatório:** cada chamada grava `AiUsageLog` (tenant-scoped por contrato/organização,
+     RLS `tenant_isolation` + extensão Prisma) com `feature`, `provider`, `model`, `status`
+     (`SUCCESS`/`ERROR`/`BLOCKED`), tokens de prompt/completions/total, `costUsd` `Decimal(12,6)`
+     calculado por tabela de preços em `src/lib/ai/pricing.ts` (com overrides
+     `AI_PRICE_INPUT_USD_PER_MTOK`/`AI_PRICE_OUTPUT_USD_PER_MTOK`), latência, `requestId`, mensagem de
+     erro sanitizada e `metadata` opcional. Falha ao gravar o log nunca mascara a resposta do provedor.
+  4. **Degradação explícita:** sem chave configurada, `complete` registra `BLOCKED`/`AI_NOT_CONFIGURED`
+     e responde 503; erro/timeout do provedor (`AI_TIMEOUT_MS`, padrão 30 s) registra `ERROR` e responde
+     502 `AI_PROVIDER_ERROR` sem expor chaves. `GET /contracts/:contractId/ai/status` continua 200
+     informando `provider.configured=false`.
+  5. **API:** `GET /contracts/:contractId/ai/status` (membros), `PATCH /contracts/:contractId/ai/settings`
+     e `GET /contracts/:contractId/ai/usage` (`GESTOR`/`COORDENADOR`; filtros `status`, `feature`,
+     `from`, `to`, paginação), `GET/PATCH /organizations/:organizationId/ai-settings`
+     (`requireOrganizationMembership`; escrita `ORG_ADMIN`). Alteração de settings de contrato gera
+     auditoria `AI_SETTINGS_UPDATED`.
+  6. **Sem treino com dados do cliente:** prompts não são persistidos no log (apenas metadados
+     fornecidos pelo chamador); OpenAI recebe `store: false`; o gateway não envia dados entre tenants.
+- **Racional:** isola o domínio de um fornecedor específico (troca de provedor/modelo por env sem
+  refatoração), permite ativação gradual por consultoria/contrato e garante controle de custo antes de
+  expor IA a dados sensíveis de engenharia. Logs por chamada viabilizam rateio e evals de custo/acurácia
+  nas próximas etapas.
+- **Consequência:** novas envs `AI_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_URL`,
+  `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_API_URL`, `AI_TIMEOUT_MS`, `AI_MONTHLY_BUDGET_USD_CENTS`,
+  `AI_PRICE_INPUT_USD_PER_MTOK`, `AI_PRICE_OUTPUT_USD_PER_MTOK`; nova tabela `AiUsageLog` e campos
+  `aiEnabled`/`aiMonthlyBudgetCents` em `Organization` e `Contract` (migration
+  `20261221150000_fase5_ai_gateway` + `prisma/rls/fase5_ai_gateway_rls.sql`); `AiUsageLog` entra em
+  `TENANT_SCOPED_MODELS`; `requireOrganizationMembership` passa a ler `x-organization-id` com validação
+  de membership sob RLS. O4 respondida: gateway + Gemini como padrão, OpenAI como fallback. Testes
+  backend passam a 40 arquivos / 332 testes.
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |
@@ -440,7 +488,7 @@
 | O1 | ~~Provedor de e-mail transacional~~ | 1/4 | ✅ AWS SES (DEC-015; Resend como fallback pela mesma interface) |
 | O2 | ~~Dados legados a migrar~~ | 1 | ✅ Backfill do banco atual (DEC-016) |
 | O3 | Estratégia DWG/DXF | 3/4 | 🔄 DXF viewer nativo entregue (DEC-025); conversão DWG/ODA no worker permanece em aberto |
-| O4 | Provedor de IA e orçamento | 5 | OpenAI · Gemini · Azure · chave do cliente |
+| O4 | ~~Provedor de IA e orçamento~~ | 5 | ✅ Gateway agnóstico + Gemini (padrão) com fallback OpenAI; feature flag por organização/contrato + caps mensais e log de custo por chamada (DEC-030) |
 | O5 | Gateway de pagamento | 8 | Stripe · Asaas · Pagar.me |
 | O6 | Alvo de deploy | 8 | ECS Fargate + CloudFront · PaaS |
 | O7 | Provedor ICP-Brasil | pós-MVP | Clicksign · D4Sign · outro |

@@ -159,6 +159,13 @@ enum WebhookDeliveryStatus {
   DESCARTADO
 }
 
+// FASE 5.1 — resultado de uma chamada ao gateway de IA (DEC-030)
+enum AiUsageStatus {
+  SUCCESS
+  ERROR
+  BLOCKED
+}
+
 // --- MODELS ---
 
 // ADR-009: Organização Assinante (Raiz do Tenant SaaS)
@@ -176,6 +183,10 @@ model Organization {
   invitations  OrganizationInvitation[]
   clients      Client[]
   emailOutbox  EmailOutbox[]
+  // FASE 5.1: feature flag e orçamento mensal de IA no escopo da organização
+  aiEnabled            Boolean       @default(false)
+  aiMonthlyBudgetCents Int?
+  aiUsageLogs          AiUsageLog[]
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
 }
@@ -352,6 +363,11 @@ model Contract {
   webhooks          OutboundWebhook[]
   webhookDeliveries WebhookDelivery[]
 
+  // FASE 5.1: override de feature flag/orçamento de IA por contrato (null herda da organização)
+  aiEnabled            Boolean?
+  aiMonthlyBudgetCents Int?
+  aiUsageLogs          AiUsageLog[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -510,6 +526,9 @@ model User {
 
   // FASE 4.4: webhooks de saída criados pelo usuário
   createdWebhooks OutboundWebhook[] @relation("UserCreatedWebhooks")
+
+  // FASE 5.1: chamadas ao gateway de IA
+  aiUsageLogs AiUsageLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -979,4 +998,37 @@ model WebhookDelivery {
   @@index([webhookId])
   @@index([status, nextRetryAt])
   @@index([event])
+}
+
+// FASE 5.1 — log de custo/tokens de cada chamada ao gateway de IA
+// (DEC-030). Tenant-scoped pelo contrato e pela organização; também alimenta
+// o teto mensal de orçamento por contrato/organização.
+model AiUsageLog {
+  id             Int            @id @default(autoincrement())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId Int
+  contract       Contract       @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId     Int
+  user           User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId         Int?
+
+  feature          String         @db.VarChar(80)
+  provider         String         @db.VarChar(40)
+  model            String         @db.VarChar(120)
+  status           AiUsageStatus  @default(SUCCESS)
+  promptTokens     Int            @default(0)
+  completionTokens Int            @default(0)
+  totalTokens      Int            @default(0)
+  costUsd          Decimal        @default(0) @db.Decimal(12, 6)
+  latencyMs        Int?
+  errorMessage     String?        @db.Text
+  requestId        String?        @db.VarChar(80)
+  metadata         Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([contractId, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([feature, createdAt])
+  @@index([status])
 }

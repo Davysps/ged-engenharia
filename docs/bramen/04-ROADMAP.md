@@ -1,6 +1,6 @@
 # Bramen Docs — Roadmap por Fases
 
-> **Documento vivo.** Última atualização: 2026-12-21.
+> **Documento vivo.** Última atualização: 2026-12-22.
 > Este é o roadmap vigente. Qualquer plano anterior no repositório é histórico.
 > Decisões e justificativas: [`05-DECISOES.md`](05-DECISOES.md). Visão: [`01-VISAO.md`](01-VISAO.md).
 
@@ -26,7 +26,7 @@
 | 2 | Design System & Experiência Bramen | **Concluída** | `feat/fase-2-design-system` (mergeada em `97a3424`) |
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Concluída** | `feat/fase-4-workflow-grd` (mergeada em `d1f26ee`) |
-| 5 | Inteligência Bramen (IA) | Não iniciada | — |
+| 5 | Inteligência Bramen (IA) | **Em andamento** | `feat/fase-5-inteligencia-ia` |
 | 6 | White-label, colaboração e mobilidade | Não iniciada | — |
 | 7 | Analytics e Planejamento | Não iniciada | — |
 | 8 | Comercialização e Operação | Não iniciada | — |
@@ -284,8 +284,23 @@ cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (n
 `webhook.service`, 86,3% `webhookUrl`; portal: 97,5% `portal.controller` e 93,1% `portal.service`).
 
 **Status da Fase 4:** implementação concluída na branch `feat/fase-4-workflow-grd`
-(etapas 4.1–4.4) e **mergeada na `main` em 2026-12-21** (`d1f26ee`). A próxima fase é a
-Fase 5 — Inteligência Bramen (IA), após definição do provedor/orçamento (O4).
+(etapas 4.1–4.4) e **mergeada na `main` em 2026-12-21** (`d1f26ee`).
+
+**Fase 5 — em andamento na branch `feat/fase-5-inteligencia-ia` (O4 respondida: gateway agnóstico +
+Gemini com fallback OpenAI; DEC-030).**
+Etapa 5.1 concluída: gateway de IA agnóstico (`src/lib/ai/*`: interface `AiProvider`, Gemini padrão,
+OpenAI fallback, Noop na ausência de chave), feature flag efetiva por contrato/organização
+(`contract.aiEnabled ?? organization.aiEnabled`), orçamento mensal em cascata
+(contrato → organização → `AI_MONTHLY_BUDGET_USD_CENTS`, padrão 5000 centavos) com bloqueio antes de
+chamar o provedor, log de custo por chamada (`AiUsageLog` com tokens, `costUsd Decimal(12,6)`,
+latência, `requestId`, status `SUCCESS`/`ERROR`/`BLOCKED` e RLS + extensão Prisma) e preços
+configuráveis por env; API `GET /contracts/:contractId/ai/status`,
+`PATCH /contracts/:contractId/ai/settings`, `GET /contracts/:contractId/ai/usage` e
+`GET/PATCH /organizations/:organizationId/ai-settings` com RBAC e isolamento cross-tenant;
+degradação explícita sem chave (`503 AI_NOT_CONFIGURED`), erro de provedor (`502 AI_PROVIDER_ERROR`),
+teto excedido (`429 AI_BUDGET_EXCEEDED`) e flag desligada (`403 AI_FEATURE_DISABLED`); migration
+`20261221150000_fase5_ai_gateway` + `prisma/rls/fase5_ai_gateway_rls.sql`; testes backend 40 arquivos
+/ 332 testes verdes; cobertura 5.1 ≥ 80% statements/lines nos arquivos novos.
 
 ## 4. Como retomar o contexto em uma nova sessão
 
