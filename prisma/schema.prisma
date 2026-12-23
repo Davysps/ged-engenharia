@@ -191,6 +191,8 @@ model Organization {
   aiExtractionSuggestions AiExtractionSuggestion[]
   // FASE 5.3: chunks vetorizados para busca semântica/RAG
   documentChunks DocumentChunk[]
+  // FASE 6.4: comentários de colaboração em tempo real
+  collaborationComments CollaborationComment[]
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
 }
@@ -376,6 +378,8 @@ model Contract {
   aiExtractionSuggestions AiExtractionSuggestion[]
   // FASE 5.3: chunks vetorizados para busca semântica/RAG
   documentChunks DocumentChunk[]
+  // FASE 6.4: comentários de colaboração em tempo real
+  collaborationComments CollaborationComment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -542,6 +546,10 @@ model User {
   // FASE 5.2: sugestões de extração revisadas pelo usuário
   reviewedAiExtractions AiExtractionSuggestion[] @relation("UserReviewedAiExtractions")
 
+  // FASE 6.4: comentários de colaboração
+  collaborationComments CollaborationComment[] @relation("UserCollaborationComments")
+  resolvedCollaborationComments CollaborationComment[] @relation("UserResolvedCollaborationComments")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -630,6 +638,9 @@ model Document {
   // FASE 5.3: chunks vetorizados para busca semântica/RAG
   documentChunks DocumentChunk[]
 
+  // FASE 6.4: comentários de colaboração em tempo real
+  collaborationComments CollaborationComment[]
+
   @@unique([contractId, codigoDocumento])
   @@index([documentTypeId])
 }
@@ -685,6 +696,9 @@ model Revision {
 
   // FASE 5.3: chunks vetorizados para busca semântica/RAG
   documentChunks DocumentChunk[]
+
+  // FASE 6.4: comentários de colaboração em tempo real
+  collaborationComments CollaborationComment[]
 }
 
 model ApprovalWorkflow {
@@ -1127,4 +1141,37 @@ model DocumentChunk {
   @@index([contractId])
   @@index([documentId])
   @@index([revisionId])
+}
+
+// FASE 6.4 � Colabora��o em tempo real (DEC-037)
+enum CollaborationCommentStatus {
+  OPEN
+  RESOLVED
+}
+
+model CollaborationComment {
+  id             Int                      @id @default(autoincrement())
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId Int
+  contract       Contract                 @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId     Int
+  document       Document                 @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId     Int
+  revision       Revision?                @relation(fields: [revisionId], references: [id], onDelete: SetNull)
+  revisionId     Int?
+  author         User                     @relation("UserCollaborationComments", fields: [authorId], references: [id])
+  authorId       Int
+  body           String                   @db.Text
+  status         CollaborationCommentStatus @default(OPEN)
+  resolvedAt     DateTime?
+  resolvedBy     User?                    @relation("UserResolvedCollaborationComments", fields: [resolvedById], references: [id])
+  resolvedById   Int?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+
+  @@index([contractId])
+  @@index([documentId])
+  @@index([revisionId])
+  @@index([authorId])
+  @@index([organizationId])
 }

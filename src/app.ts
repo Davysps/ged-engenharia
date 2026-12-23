@@ -1,4 +1,4 @@
-import express from 'express';
+﻿import express from 'express';
 import dotenv from 'dotenv';
 import cors from 'cors'; 
 import helmet from 'helmet';
@@ -26,6 +26,7 @@ import internalRoutes from './modules/internal/internal.routes';
 import publicBrandingRoutes from './modules/organizations/publicBranding.routes';
 import verificationRoutes from './modules/verification/verification.routes';
 import publicVerificationRoutes from './modules/verification/publicVerification.routes';
+import collaborationRoutes from './modules/collaboration/collaboration.routes';
 
 dotenv.config();
 
@@ -36,7 +37,7 @@ export function createApp() {
 
   const trustProxyHopsRaw = process.env.TRUST_PROXY_HOPS ?? '0';
   if (!/^\d+$/.test(trustProxyHopsRaw)) {
-    throw new Error('TRUST_PROXY_HOPS deve ser um número inteiro não negativo.');
+    throw new Error('TRUST_PROXY_HOPS deve ser um nÃºmero inteiro nÃ£o negativo.');
   }
   app.set('trust proxy', Number(trustProxyHopsRaw));
   app.set('query parser', 'simple');
@@ -63,7 +64,7 @@ export function createApp() {
     try {
       parsedOrigin = new URL(origin);
     } catch {
-      throw new Error(`CORS_ORIGINS contém uma origem inválida: ${origin}`);
+      throw new Error(`CORS_ORIGINS contÃ©m uma origem invÃ¡lida: ${origin}`);
     }
     if (!['http:', 'https:'].includes(parsedOrigin.protocol) || parsedOrigin.origin !== origin) {
       throw new Error(`CORS_ORIGINS deve conter origens HTTP(S) sem caminhos: ${origin}`);
@@ -71,7 +72,7 @@ export function createApp() {
   }
 
   app.use(cors({
-    // O refresh token vai em cookie HttpOnly (path=/auth), então o browser só
+    // O refresh token vai em cookie HttpOnly (path=/auth), entÃ£o o browser sÃ³
     // envia/recebe o cookie com credenciais. Com `credentials: true` o cors
     // reflete a origem permitida e envia `Access-Control-Allow-Credentials`.
     origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
@@ -91,7 +92,7 @@ export function createApp() {
       limit: 300,
       standardHeaders: true,
       legacyHeaders: false,
-      message: { error: 'Muitas requisições. Aguarde antes de tentar novamente.' },
+      message: { error: 'Muitas requisiÃ§Ãµes. Aguarde antes de tentar novamente.' },
     });
 
     const loginRateLimit = rateLimit({
@@ -113,32 +114,35 @@ export function createApp() {
   app.use(transmittalRoutes);
   app.use('/dashboard', dashboardRoutes);
 
-  // Épico 6: Gestão de Usuários e Disciplinas
+  // Ã‰pico 6: GestÃ£o de UsuÃ¡rios e Disciplinas
   app.use('/management', managementRoutes);
 
-  // Épico 7: Módulo de Planejamento e Coordenação (Pacotes de Trabalho)
+  // Ã‰pico 7: MÃ³dulo de Planejamento e CoordenaÃ§Ã£o (Pacotes de Trabalho)
   app.use('/planning', planningRoutes);
 
-  // Épico 9: Módulo de Apontamento de Horas (Timesheet)
+  // Ã‰pico 9: MÃ³dulo de Apontamento de Horas (Timesheet)
   app.use('/timesheets', timesheetRoutes);
 
-  // Épico 12: Trilha de Auditoria (Data Room & Audit Logs)
+  // Ã‰pico 12: Trilha de Auditoria (Data Room & Audit Logs)
   app.use('/audit-logs', auditRoutes);
 
-  // ADR-009: Gestão de Organizações Assinantes (Tenant SaaS)
+  // ADR-009: GestÃ£o de OrganizaÃ§Ãµes Assinantes (Tenant SaaS)
   app.use('/organizations', organizationRoutes);
 
   // Fase 1A: Carteira de clientes da consultoria (organization-scoped)
   app.use('/clients', clientRoutes);
 
-  // Fase 4.4: Webhooks de saída por contrato e jobs internos (outbox/webhooks)
+  // Fase 4.4: Webhooks de saÃ­da por contrato e jobs internos (outbox/webhooks)
   app.use('/contracts/:contractId/webhooks', webhookRoutes);
   app.use('/internal', internalRoutes);
 
-  // Fase 5.1: Gateway de IA por contrato (feature flag, orçamento e uso)
+  // Fase 5.1: Gateway de IA por contrato (feature flag, orÃ§amento e uso)
   app.use('/contracts/:contractId/ai', aiRoutes);
 
-  // Fase 6.1: branding público white-label por slug (login/portal)
+  // Fase 6.4: colaboracao em tempo real (comentarios + presenca SSE)
+  app.use('/contracts/:contractId/collaboration', collaborationRoutes);
+
+  // Fase 6.1: branding pÃºblico white-label por slug (login/portal)
   // Fase 6.1/6.2: rotas publicas (branding por slug e verificacao por QR)
   app.use('/public', publicBrandingRoutes);
   app.use('/public', publicVerificationRoutes);
@@ -146,18 +150,19 @@ export function createApp() {
   // Fase 6.2: geracao autenticada de verificacao/QR por documento
   app.use(verificationRoutes);
 
-  // Fase 1A: Contratos da consultoria (pertencem a um Client da organização)
+  // Fase 1A: Contratos da consultoria (pertencem a um Client da organizaÃ§Ã£o)
   app.use('/contracts', contractRoutes);
 
-  // Convites públicos do portal do cliente (pré-visualização e aceite)
+  // Convites pÃºblicos do portal do cliente (prÃ©-visualizaÃ§Ã£o e aceite)
   app.use('/invitations', invitationRoutes);
   app.use('/portal', portalRoutes);
 
-  // Fase 3.2: Tipos de documento e metadados dinâmicos (Document Control 2.0)
+  // Fase 3.2: Tipos de documento e metadados dinÃ¢micos (Document Control 2.0)
   app.use('/document-types', documentTypeRoutes);
 
-  // Fase 4.1: Templates de workflow configuráveis por contrato/tipo
+  // Fase 4.1: Templates de workflow configurÃ¡veis por contrato/tipo
   app.use('/workflow-templates', workflowTemplateRoutes);
 
   return app;
 }
+

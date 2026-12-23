@@ -70,7 +70,7 @@ testes verdes, typecheck/lint/build, cobertura ≥ 80% nos arquivos novos/altera
   dashboard enquanto não concluído/dispensado.
 - Testes: unit/integração `onboarding.test.ts` (tenant, RBAC, progresso real) e frontend.
 
-### Etapa 6.4 — Colaboração em tempo real (DEC-037)
+### Etapa 6.4 - Colaboracao em tempo real (DEC-037) - IMPLEMENTADA (pendente commit/push)
 - Backend: model `CollaborationComment` (tenant-scoped, RLS, migration + `prisma/rls/...`), lib
   `collaborationHub` (SSE + presença em memória por contrato/documento), API
   `GET/POST/PATCH/DELETE /contracts/:contractId/collaboration/comments` e

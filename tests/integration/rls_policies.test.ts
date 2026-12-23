@@ -41,6 +41,10 @@ const AI_SEMANTIC_RLS_MIGRATION_SQL = resolve(
   process.cwd(),
   'prisma/rls/fase5_ai_semantic_rls.sql'
 );
+const FASE6_COLLABORATION_RLS_MIGRATION_SQL = resolve(
+  process.cwd(),
+  'prisma/rls/fase6_collaboration_rls.sql'
+);
 
 const TENANT_TABLES = [
   'Organization',
@@ -73,6 +77,7 @@ const TENANT_TABLES = [
   'AiUsageLog',
   'AiExtractionSuggestion',
   'DocumentChunk',
+  'CollaborationComment',
 ];
 
 /**
@@ -114,6 +119,7 @@ async function ensureRlsPoliciesApplied(): Promise<void> {
   await ensurePolicyFromMigration(AI_GATEWAY_RLS_MIGRATION_SQL, 'AiUsageLog');
   await ensurePolicyFromMigration(AI_EXTRACTION_RLS_MIGRATION_SQL, 'AiExtractionSuggestion');
   await ensurePolicyFromMigration(AI_SEMANTIC_RLS_MIGRATION_SQL, 'DocumentChunk');
+  await ensurePolicyFromMigration(FASE6_COLLABORATION_RLS_MIGRATION_SQL, 'CollaborationComment');
 }
 
 async function ensureProbeRole(): Promise<void> {

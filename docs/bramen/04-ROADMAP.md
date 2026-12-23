@@ -124,6 +124,10 @@ consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
 
 ## 3. Onde estamos agora
 
+**Fase 6 - em andamento na branch `feat/fase-6-white-label-colaboracao-mobilidade`.**
+Etapas 6.1/6.2/6.3 concluidas; etapa 6.4 (colaboracao em tempo real, DEC-037) implementada com testes/docs, pronta para commit/push.
+
+
 **Fase 0 — concluída e mergeada na `main`** (CI verde, marca Bramen Docs aplicada, higiene feita).
 
 **Fase 1 — em andamento na branch `feat/fase-1-nucleo-multi-tenant`.**

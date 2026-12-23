@@ -804,3 +804,18 @@
 | O5 | Gateway de pagamento | 8 | Stripe · Asaas · Pagar.me |
 | O6 | Alvo de deploy | 8 | ECS Fargate + CloudFront · PaaS |
 | O7 | Provedor ICP-Brasil | pós-MVP | Clicksign · D4Sign · outro |
+
+---
+
+## DEC-037 - Colaboracao em tempo real por contrato/documento (comentarios + presenca SSE)
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisao:** a Fase 6.4 adiciona colaboracao em tempo real no contexto do documento, sem vazar dados entre contratos/organizacoes:
+  1. **Modelo tenant-scoped:** `CollaborationComment` (`organizationId`, `contractId`, `documentId`, `revisionId?`, `authorId`, `body`, `status OPEN|RESOLVED`, `resolvedAt/resolvedById`) com FK para Organization/Contract/Document/Revision/User, indices por contrato/documento/revisao/autor/organizacao e `onDelete` coerente (`Cascade` para escopo documental, `SetNull` para revisao/resolvedor). Migration `20261222180000_fase6_collaboration` + politica RLS idempotente `prisma/rls/fase6_collaboration_rls.sql` (`tenant_isolation` por `contractId`/organizacao do contrato); modelo incluido em `TENANT_SCOPED_MODELS`.
+  2. **Hub SSE em memoria:** `src/modules/collaboration/collaborationHub.ts` registra conexoes por `contractId`+`documentId`, calcula presenca por usuario e publica eventos apenas para conexoes do mesmo contrato/documento (`comment.created`, `comment.updated`, `comment.deleted`, `presence.updated`), com remocao defensiva de conexoes quebradas.
+  3. **API autenticada (contract-scoped):** `GET /contracts/:contractId/collaboration/comments?documentId=&revisionId?`, `POST .../comments?documentId=`, `PATCH .../comments/:commentId`, `DELETE .../comments/:commentId` e `GET .../events?documentId=` (SSE). Todas exigem `verifyToken` + `requireContractMembership`; documento/revisao sao validados como pertencentes ao contrato antes da leitura/escrita/stream.
+  4. **RBAC/auditoria:** leitura para membros do contrato; criacao restrita a papeis internos (`GESTOR`, `COORDENADOR`, `ENGENHEIRO`, `PLANEJADOR`, `DOC_CONTROL`); edicao/resolucao/reabertura/exclusao apenas pelo autor ou `GESTOR`. Auditoria contract-scoped (`COLLAB_COMMENT_CREATED|UPDATED|RESOLVED|REOPENED|DELETED`) via `AuditService`.
+  5. **Frontend:** `CollaborationPanel` no detalhe do documento com lista de comentarios, presenca online, criacao, resolver/reabrir e excluir; hook `useCollaborationEvents` consome SSE autenticado (`Authorization: Bearer`) com reconexao exponencial (sem `EventSource` nativo por limitacao de header). O painel so habilita escrita para papeis internos (`canCollaborate`).
+- **Racional:** comentarios de revisao precisam de contexto contratual e trilha auditavel; SSE com hub em memoria entrega atualizacao/presenca sem polling agressivo e sem infraestrutura adicional nesta fase; filtragem por contrato/documento + RLS + validacao de escopo impede vazamento cross-tenant.
+- **Consequencia:** novos arquivos de backend (`src/modules/collaboration/*`), frontend (`ged-frontend/src/features/collaboration/*`), migration/RLS e testes (`tests/unit/collaboration*.test.ts`, `tests/integration/collaboration.test.ts`, `ged-frontend/tests/collaboration/CollaborationPanel.test.tsx`). A presenca e efemera (memoria do processo); read-receipts/threads avancadas ficam fora do escopo 6.4.
+
