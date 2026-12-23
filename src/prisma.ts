@@ -43,6 +43,7 @@ const TENANT_SCOPED_MODELS = new Set<string>([
   'AiUsageLog',
   'AiExtractionSuggestion',
   'DocumentChunk',
+  'CollaborationComment',
 ]);
 
 // Operações que aceitam `where` e recebem o filtro automático de tenant.

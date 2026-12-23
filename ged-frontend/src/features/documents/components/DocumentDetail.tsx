@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { documentService } from '../services/document.service';
 import type { DocumentDetail, RevisionDetail, TransmittalItemDetail, ApprovalWorkflowDetail, ApprovalChecklistItem } from '../types/document.types';
 import { DocumentViewer } from './DocumentViewer';
+import { VerificationQrPanel } from './VerificationQrPanel';
 import { RevisionUploadForm } from './RevisionUploadForm';
 import { TimesheetForm } from './TimesheetForm';
 import { TimesheetList } from './TimesheetList';
@@ -21,6 +22,8 @@ import {
   toggleChecklistItem,
 } from '../lib/review';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { CollaborationPanel } from '../../collaboration/components/CollaborationPanel';
+import { useAuth } from '../../../contexts/AuthContext';
 import type { ApprovalStatus, ApprovalStage } from '../../../types/prisma-types';
 import {
   ChevronLeft,
@@ -51,14 +54,14 @@ import {
   Paperclip,
 } from 'lucide-react';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PATCH 10.2: Estágios da Máquina de Estados (rótulos dos carimbos)
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// PATCH 10.2: EstÃ¡gios da MÃ¡quina de Estados (rÃ³tulos dos carimbos)
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const STAGE_CONFIG: Record<string, { label: string; bg: string; text: string }> = {
-  VERIFICACAO: { label: 'Verificação (Time Interno)', bg: 'bg-sky-100', text: 'text-sky-800' },
-  APROVACAO: { label: 'Aprovação (Coordenação)', bg: 'bg-violet-100', text: 'text-violet-800' },
-  CLIENTE: { label: 'Análise do Cliente', bg: 'bg-orange-100', text: 'text-orange-800' },
+  VERIFICACAO: { label: 'VerificaÃ§Ã£o (Time Interno)', bg: 'bg-sky-100', text: 'text-sky-800' },
+  APROVACAO: { label: 'AprovaÃ§Ã£o (CoordenaÃ§Ã£o)', bg: 'bg-violet-100', text: 'text-violet-800' },
+  CLIENTE: { label: 'AnÃ¡lise do Cliente', bg: 'bg-orange-100', text: 'text-orange-800' },
 };
 
 function StageBadge({ stage }: { stage: string }) {
@@ -70,12 +73,12 @@ function StageBadge({ stage }: { stage: string }) {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PATCH 10.3: GATEKEEPER DE NOVA REVISÃO OFICIAL (espelho do backend)
-// PREMISSA MÁXIMA: Retrabalho Interno ≠ Revisão Oficial. A R+1 só nasce após
-// o ciclo de Análise do Cliente ser concluído. Reprovações internas NÃO
-// desbloqueiam nova revisão — o retrabalho usa a Correção Interna.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// PATCH 10.3: GATEKEEPER DE NOVA REVISÃƒO OFICIAL (espelho do backend)
+// PREMISSA MÃXIMA: Retrabalho Interno â‰  RevisÃ£o Oficial. A R+1 sÃ³ nasce apÃ³s
+// o ciclo de AnÃ¡lise do Cliente ser concluÃ­do. ReprovaÃ§Ãµes internas NÃƒO
+// desbloqueiam nova revisÃ£o â€” o retrabalho usa a CorreÃ§Ã£o Interna.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // eslint-disable-next-line react-refresh/only-export-components -- helper de fluxo co-locado ao componente
 export function canCreateNewRevision(revision: RevisionDetail): boolean {
@@ -91,13 +94,13 @@ export function canCreateNewRevision(revision: RevisionDetail): boolean {
   return !hasOpenPending && (clientCycleDone || legacyWithoutApprovals);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PATCH 10.3: Modo de ação do rodapé do card (botão dinâmico por estágio)
-// CENÁRIO A — Retrabalho Interno: estágio "Revisão Verificação" ou
-//   "Revisão Aprovação" → Enviar Correção Interna (mantém R atual).
-// CENÁRIO B — Retorno do Cliente: ciclo da Análise do Cliente concluído
-//   (REPROVADO / APROVADO_COM_COMENTARIOS) → Nova Revisão Oficial (R+1).
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// PATCH 10.3: Modo de aÃ§Ã£o do rodapÃ© do card (botÃ£o dinÃ¢mico por estÃ¡gio)
+// CENÃRIO A â€” Retrabalho Interno: estÃ¡gio "RevisÃ£o VerificaÃ§Ã£o" ou
+//   "RevisÃ£o AprovaÃ§Ã£o" â†’ Enviar CorreÃ§Ã£o Interna (mantÃ©m R atual).
+// CENÃRIO B â€” Retorno do Cliente: ciclo da AnÃ¡lise do Cliente concluÃ­do
+//   (REPROVADO / APROVADO_COM_COMENTARIOS) â†’ Nova RevisÃ£o Oficial (R+1).
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type RevisionFooterMode = 'INTERNAL_REWORK' | 'NEW_OFFICIAL_REVISION' | 'LOCKED';
 
@@ -117,15 +120,15 @@ export function getRevisionFooterMode(revision: RevisionDetail): RevisionFooterM
   return 'LOCKED';
 }
 
-// PATCH 10.3: Rótulo da próxima revisão oficial (espelho do backend: R(n) → R(n+1))
+// PATCH 10.3: RÃ³tulo da prÃ³xima revisÃ£o oficial (espelho do backend: R(n) â†’ R(n+1))
 function getNextVersionLabel(currentLabel: string): string {
   const match = currentLabel.match(/R(\d+)/i);
   return match && match[1] ? `R${parseInt(match[1], 10) + 1}` : `${currentLabel}+`;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Sub-component: Revision Status Badge
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface RevisionStatusBadgeProps {
   status: string;
@@ -136,13 +139,13 @@ function RevisionStatusBadge({ status }: RevisionStatusBadgeProps) {
     EM_ELABORACAO: {
       bg: 'bg-gray-100',
       text: 'text-gray-700',
-      label: 'Em Elaboração',
+      label: 'Em ElaboraÃ§Ã£o',
       icon: <Loader2 className="w-3 h-3 animate-spin" />,
     },
     EM_REVISAO: {
       bg: 'bg-blue-100',
       text: 'text-blue-800',
-      label: 'Em Revisão',
+      label: 'Em RevisÃ£o',
       icon: <Clock className="w-3 h-3" />,
     },
     APROVADO: {
@@ -180,9 +183,9 @@ function RevisionStatusBadge({ status }: RevisionStatusBadgeProps) {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Sub-component: Actor Badge (ÉPICO 10) — diferencia Time interno do Cliente
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Sub-component: Actor Badge (Ã‰PICO 10) â€” diferencia Time interno do Cliente
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface ActorBadgeProps {
   isClient: boolean;
@@ -203,9 +206,9 @@ function ActorBadge({ isClient }: ActorBadgeProps) {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Sub-component: Transmittal Reference List
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface TransmittalReferenceListProps {
   transmittalItems: RevisionDetail['transmittalItems'];
@@ -214,7 +217,7 @@ interface TransmittalReferenceListProps {
 function TransmittalReferenceList({ transmittalItems }: TransmittalReferenceListProps) {
   if (transmittalItems.length === 0) {
     return (
-      <p className="text-xs text-gray-400 italic">Nenhuma GRD associada a esta revisão.</p>
+      <p className="text-xs text-gray-400 italic">Nenhuma GRD associada a esta revisÃ£o.</p>
     );
   }
 
@@ -264,11 +267,11 @@ function TransmittalReferenceList({ transmittalItems }: TransmittalReferenceList
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Sub-component: Approval History Entry (PATCH 10.2)
-// Um carimbo (Verificação → Aprovação → Análise do Cliente) renderizado como
-// entrada cronológica da Linha do Tempo. O histórico NUNCA é sobrescrito.
-// ─────────────────────────────────────────────────────────────────────────────
+// Um carimbo (VerificaÃ§Ã£o â†’ AprovaÃ§Ã£o â†’ AnÃ¡lise do Cliente) renderizado como
+// entrada cronolÃ³gica da Linha do Tempo. O histÃ³rico NUNCA Ã© sobrescrito.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface ApprovalHistoryEntryProps {
   approval: ApprovalWorkflowDetail;
@@ -311,7 +314,7 @@ function ApprovalHistoryEntry({
 
   return (
     <div className="p-3 border border-gray-200 rounded-lg bg-white">
-      {/* Cabeçalho do Carimbo */}
+      {/* CabeÃ§alho do Carimbo */}
       <div className="flex items-center gap-2 mb-2 flex-wrap">
         <StageBadge stage={approval.stage} />
         {approval.status === 'APROVADO' && (
@@ -321,7 +324,7 @@ function ApprovalHistoryEntry({
         )}
         {approval.status === 'APROVADO_COM_COMENTARIOS' && (
           <span className="inline-flex items-center gap-1 text-emerald-700 text-xs font-medium">
-            <MessageSquare className="w-3.5 h-3.5" /> Aprovado com Comentários
+            <MessageSquare className="w-3.5 h-3.5" /> Aprovado com ComentÃ¡rios
           </span>
         )}
         {approval.status === 'REPROVADO' && (
@@ -344,19 +347,19 @@ function ApprovalHistoryEntry({
         <div>
           <span className="text-gray-500 font-medium">Aprovador:</span>
           <span className="text-gray-800 ml-1 inline-flex items-center gap-1.5">
-            {approval.reviewer?.nome || 'Aguardando análise'}
+            {approval.reviewer?.nome || 'Aguardando anÃ¡lise'}
             {approval.reviewer && <ActorBadge isClient={approval.isClient} />}
           </span>
         </div>
         <div>
-          <span className="text-gray-500 font-medium">Data Solicitação:</span>
+          <span className="text-gray-500 font-medium">Data SolicitaÃ§Ã£o:</span>
           <span className="text-gray-800 ml-1">
             {new Date(approval.requestedAt).toLocaleDateString('pt-BR')}
           </span>
         </div>
         {approval.reviewedAt && (
           <div>
-            <span className="text-gray-500 font-medium">Data Análise:</span>
+            <span className="text-gray-500 font-medium">Data AnÃ¡lise:</span>
             <span className="text-gray-800 ml-1">
               {new Date(approval.reviewedAt).toLocaleDateString('pt-BR')}
             </span>
@@ -371,14 +374,14 @@ function ApprovalHistoryEntry({
             >
               <Clock className="w-3 h-3" />
               Prazo SLA: {formatDueAt(approval.dueAt)}
-              {isApprovalOverdue(approval.dueAt) ? ' — Atrasado' : ''}
+              {isApprovalOverdue(approval.dueAt) ? ' â€” Atrasado' : ''}
             </span>
           </div>
         )}
         {approval.comments && (
           <div className="col-span-2">
             <span className="text-gray-500 font-medium flex items-center gap-1.5">
-              {approval.status === 'REPROVADO' ? 'Justificativa:' : 'Comentários:'}
+              {approval.status === 'REPROVADO' ? 'Justificativa:' : 'ComentÃ¡rios:'}
               <ActorBadge isClient={approval.isClient} />
             </span>
             <p
@@ -396,7 +399,7 @@ function ApprovalHistoryEntry({
           </div>
         )}
 
-        {/* PATCH 10.2: Arquivo Comentado anexado na análise */}
+        {/* PATCH 10.2: Arquivo Comentado anexado na anÃ¡lise */}
         {approval.commentedFileUrl && (
           <div className="col-span-2">
             <span className="text-gray-500 font-medium flex items-center gap-1.5">
@@ -418,10 +421,10 @@ function ApprovalHistoryEntry({
         )}
       </div>
 
-      {/* FASE 4.2: Checklist de revisão (editável durante a decisão) */}
+      {/* FASE 4.2: Checklist de revisÃ£o (editÃ¡vel durante a decisÃ£o) */}
       {hasChecklist && (
         <div className="mt-3 p-2.5 bg-gray-50 border border-gray-200 rounded-lg">
-          <p className="text-xs font-medium text-gray-600 mb-1.5">Checklist de revisão</p>
+          <p className="text-xs font-medium text-gray-600 mb-1.5">Checklist de revisÃ£o</p>
           <ReviewChecklist
             items={interactiveChecklist ? checklist : approval.checklist ?? checklist}
             interactive={interactiveChecklist}
@@ -431,7 +434,7 @@ function ApprovalHistoryEntry({
         </div>
       )}
 
-      {/* FASE 4.2: Assinatura eletrônica do parecer (hash + revisor + IP + timestamp) */}
+      {/* FASE 4.2: Assinatura eletrÃ´nica do parecer (hash + revisor + IP + timestamp) */}
       {approval.signatureHash && (
         <div className="mt-3">
           <SignatureStamp
@@ -443,8 +446,8 @@ function ApprovalHistoryEntry({
         </div>
       )}
 
-      {/* PATCH 10.2: Painel de Decisão (só quando o carimbo está PENDENTE e o
-          usuário tem permissão para agir naquele estágio) */}
+      {/* PATCH 10.2: Painel de DecisÃ£o (sÃ³ quando o carimbo estÃ¡ PENDENTE e o
+          usuÃ¡rio tem permissÃ£o para agir naquele estÃ¡gio) */}
       {isPending && canAct && (
         <div className="mt-3 pt-3 border-t border-gray-100">
           {actionError && (
@@ -470,7 +473,7 @@ function ApprovalHistoryEntry({
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-60 rounded-lg text-xs font-medium transition-colors"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                Aprovar com Comentários
+                Aprovar com ComentÃ¡rios
               </button>
               <button
                 onClick={() => onSelectStatus('REPROVADO')}
@@ -486,26 +489,26 @@ function ApprovalHistoryEntry({
               <div>
                 <label className="text-xs font-medium text-gray-600 block mb-1">
                   {actionStatus === 'REPROVADO'
-                    ? 'Justificativa técnica (obrigatória)'
+                    ? 'Justificativa tÃ©cnica (obrigatÃ³ria)'
                     : actionStatus === 'APROVADO'
-                      ? 'Comentário técnico (opcional)'
-                      : 'Comentário técnico (obrigatório)'}
+                      ? 'ComentÃ¡rio tÃ©cnico (opcional)'
+                      : 'ComentÃ¡rio tÃ©cnico (obrigatÃ³rio)'}
                 </label>
                 <textarea
                   value={actionComments}
                   onChange={(e) => onCommentsChange(e.target.value)}
                   rows={3}
                   maxLength={2000}
-                  placeholder="Registre o retorno técnico desta análise..."
+                  placeholder="Registre o retorno tÃ©cnico desta anÃ¡lise..."
                   className="w-full p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                 />
               </div>
 
-              {/* PATCH 10.2: Anexo do PDF Comentado (apenas c/ comentários ou reprovação) */}
+              {/* PATCH 10.2: Anexo do PDF Comentado (apenas c/ comentÃ¡rios ou reprovaÃ§Ã£o) */}
               {actionStatus !== 'APROVADO' && (
                 <div>
                   <label className="text-xs font-medium text-gray-600 block mb-1">
-                    Arquivo comentado (PDF) <span className="text-gray-400">— opcional</span>
+                    Arquivo comentado (PDF) <span className="text-gray-400">â€” opcional</span>
                   </label>
                   <input
                     type="file"
@@ -533,7 +536,7 @@ function ApprovalHistoryEntry({
                   className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60 rounded-lg text-xs font-medium transition-colors"
                 >
                   {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
-                  Confirmar {actionStatus === 'REPROVADO' ? 'Reprovação' : 'Aprovação'}
+                  Confirmar {actionStatus === 'REPROVADO' ? 'ReprovaÃ§Ã£o' : 'AprovaÃ§Ã£o'}
                 </button>
                 <button
                   onClick={onCancel}
@@ -551,9 +554,9 @@ function ApprovalHistoryEntry({
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Sub-component: Revision Card
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface RevisionCardProps {
   revision: RevisionDetail;
@@ -568,7 +571,7 @@ interface RevisionCardProps {
 
 function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoDocumento, onPreview, onUploadSuccess, onApproved }: RevisionCardProps) {
   const [isRevModalOpen, setIsRevModalOpen] = useState(false);
-  // PATCH 10.3: Modal da Correção Interna (retrabalho sem gerar R+1)
+  // PATCH 10.3: Modal da CorreÃ§Ã£o Interna (retrabalho sem gerar R+1)
   const [isCorrectionModalOpen, setIsCorrectionModalOpen] = useState(false);
   const [actionFor, setActionFor] = useState<number | null>(null);
   const [actionStatus, setActionStatus] = useState<Exclude<ApprovalStatus, 'PENDENTE'> | null>(null);
@@ -582,10 +585,10 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
   const pendingApproval = workflows.find((w) => w.status === 'PENDENTE') ?? null;
   const consolidatedComments = consolidateRevisionComments(workflows);
 
-  // Etapa 2.6 — RBAC por estágio da Máquina de Estados de Engenharia:
-  //   VERIFICACAO → ENGENHEIRO/GESTOR/COORDENADOR
-  //   APROVACAO   → GESTOR/COORDENADOR (Coordenação)
-  //   CLIENTE     → apenas o ator externo (isClient)
+  // Etapa 2.6 â€” RBAC por estÃ¡gio da MÃ¡quina de Estados de Engenharia:
+  //   VERIFICACAO â†’ ENGENHEIRO/GESTOR/COORDENADOR
+  //   APROVACAO   â†’ GESTOR/COORDENADOR (CoordenaÃ§Ã£o)
+  //   CLIENTE     â†’ apenas o ator externo (isClient)
   const canActOnPending = !!pendingApproval && canDecideAtStage(pendingApproval.stage);
 
   const resetAction = () => {
@@ -601,8 +604,8 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
     if (!pendingApproval) return;
     const checklist = (pendingApproval.checklist ?? []).map((item) => ({ ...item }));
 
-    // Aprovação limpa — ação imediata quando não há checklist; com checklist,
-    // abre o formulário para o revisor confirmar cada item antes de assinar.
+    // AprovaÃ§Ã£o limpa â€” aÃ§Ã£o imediata quando nÃ£o hÃ¡ checklist; com checklist,
+    // abre o formulÃ¡rio para o revisor confirmar cada item antes de assinar.
     if (status === 'APROVADO') {
       if (checklist.length > 0) {
         setActionChecklist(checklist);
@@ -644,8 +647,8 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
       const message =
         error && typeof error === 'object' && 'response' in error
           ? (error as { response?: { data?: { error?: string } } }).response?.data?.error
-          : 'Erro ao processar a ação de aprovação.';
-      setActionError(message || 'Erro ao processar a ação de aprovação.');
+          : 'Erro ao processar a aÃ§Ã£o de aprovaÃ§Ã£o.';
+      setActionError(message || 'Erro ao processar a aÃ§Ã£o de aprovaÃ§Ã£o.');
     } finally {
       setIsActionSubmitting(false);
     }
@@ -656,8 +659,8 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
     if (actionStatus !== 'APROVADO' && !actionComments.trim()) {
       setActionError(
         actionStatus === 'REPROVADO'
-          ? 'Justificativa técnica é obrigatória ao reprovar.'
-          : 'O comentário é obrigatório ao aprovar com comentários.'
+          ? 'Justificativa tÃ©cnica Ã© obrigatÃ³ria ao reprovar.'
+          : 'O comentÃ¡rio Ã© obrigatÃ³rio ao aprovar com comentÃ¡rios.'
       );
       return;
     }
@@ -674,7 +677,7 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
     );
   };
 
-  // PATCH 10.3: Botão dinâmico do rodapé conforme o estágio da Máquina de Estados.
+  // PATCH 10.3: BotÃ£o dinÃ¢mico do rodapÃ© conforme o estÃ¡gio da MÃ¡quina de Estados.
   const footerMode = getRevisionFooterMode(revision);
   const isNewRevisionUnlocked = footerMode === 'NEW_OFFICIAL_REVISION';
   const nextVersionLabel = getNextVersionLabel(revision.versionLabel);
@@ -682,7 +685,7 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
   return (
     <>
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-4">
-        {/* Header da Revisão */}
+        {/* Header da RevisÃ£o */}
         <div className="p-4 border-b border-gray-100 bg-gray-50 flex items-center justify-between rounded-t-xl">
           <div className="flex items-center gap-3">
             <Tag className="w-5 h-5 text-indigo-600" />
@@ -690,17 +693,17 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
             <RevisionStatusBadge status={revision.status} />
             {isLatest && (
               <span className="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-medium">
-                Revisão Atual
+                RevisÃ£o Atual
               </span>
             )}
           </div>
           <span className="text-xs text-gray-400">
-            {new Date(revision.createdAt).toLocaleDateString('pt-BR')} às{' '}
+            {new Date(revision.createdAt).toLocaleDateString('pt-BR')} Ã s{' '}
             {new Date(revision.createdAt).toLocaleTimeString('pt-BR')}
           </span>
         </div>
 
-        {/* Body da Revisão */}
+        {/* Body da RevisÃ£o */}
         <div className="p-4 space-y-4">
           {/* File Info */}
           <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
@@ -729,7 +732,7 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
                 rel="noopener noreferrer"
                 download
                 className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded transition-colors"
-                title="Baixar Arquivo Físico"
+                title="Baixar Arquivo FÃ­sico"
               >
                 <Download className="w-4 h-4" />
               </a>
@@ -745,14 +748,14 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
             </div>
           </div>
 
-          {/* FASE 4.2: Tela de revisão — comentários consolidados de todos os
-              carimbos (inclui anexos de PDF comentado), em ordem cronológica. */}
+          {/* FASE 4.2: Tela de revisÃ£o â€” comentÃ¡rios consolidados de todos os
+              carimbos (inclui anexos de PDF comentado), em ordem cronolÃ³gica. */}
           {consolidatedComments.length > 0 && (
             <div className="p-3 border border-amber-200 rounded-lg bg-amber-50/40">
               <div className="flex items-center gap-2 mb-2">
                 <MessageSquare className="w-4 h-4 text-amber-600" />
                 <h4 className="font-semibold text-gray-800 text-sm">
-                  Comentários Consolidados da Revisão
+                  ComentÃ¡rios Consolidados da RevisÃ£o
                 </h4>
               </div>
               <div className="space-y-2">
@@ -794,15 +797,15 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
             </div>
           )}
 
-          {/* PATCH 10.2: Histórico de Aprovações — Máquina de Estados.
-              Todas as idas e vindas (Verificação → Aprovação → Cliente) são
+          {/* PATCH 10.2: HistÃ³rico de AprovaÃ§Ãµes â€” MÃ¡quina de Estados.
+              Todas as idas e vindas (VerificaÃ§Ã£o â†’ AprovaÃ§Ã£o â†’ Cliente) sÃ£o
               exibidas cronologicamente, cada carimbo como um registro novo. */}
           {workflows.length > 0 && (
             <div className="p-3 border border-gray-200 rounded-lg bg-white">
               <div className="flex items-center gap-2 mb-3">
                 <Workflow className="w-4 h-4 text-purple-600" />
                 <h4 className="font-semibold text-gray-800 text-sm">
-                  Máquina de Estados — Histórico de Carimbos
+                  MÃ¡quina de Estados â€” HistÃ³rico de Carimbos
                 </h4>
               </div>
 
@@ -841,7 +844,7 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
             </div>
           )}
 
-          {/* Guias de Remessa (GRD) — ÉPICO 10.1 */}
+          {/* Guias de Remessa (GRD) â€” Ã‰PICO 10.1 */}
           {revision.transmittalItems.length > 0 && (
             <div>
               <div className="flex items-center gap-2 mb-2">
@@ -855,40 +858,40 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
           )}
         </div>
 
-        {/* Footer: Ações da Revisão — PATCH 10.3 (botão dinâmico por estágio) */}
+        {/* Footer: AÃ§Ãµes da RevisÃ£o â€” PATCH 10.3 (botÃ£o dinÃ¢mico por estÃ¡gio) */}
         {isLatest && canUpload && footerMode !== 'LOCKED' && (
           <div className="p-3 border-t border-gray-100 bg-gray-50 flex justify-end rounded-b-xl">
             {footerMode === 'INTERNAL_REWORK' ? (
-              /* CENÁRIO A — Retrabalho Interno: corrige DENTRO da mesma revisão */
+              /* CENÃRIO A â€” Retrabalho Interno: corrige DENTRO da mesma revisÃ£o */
               <button
                 onClick={() => setIsCorrectionModalOpen(true)}
                 className="flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium rounded-lg transition-colors"
-                title="Substitui o PDF da revisão atual e reinicia o ciclo interno de Verificação. Nenhuma nova revisão oficial é gerada."
+                title="Substitui o PDF da revisÃ£o atual e reinicia o ciclo interno de VerificaÃ§Ã£o. Nenhuma nova revisÃ£o oficial Ã© gerada."
               >
                 <Repeat className="w-4 h-4" />
-                Enviar Correção Interna (Manter {revision.versionLabel} atual)
+                Enviar CorreÃ§Ã£o Interna (Manter {revision.versionLabel} atual)
               </button>
             ) : (
-              /* CENÁRIO B — Retorno do Cliente: gera a próxima revisão oficial */
+              /* CENÃRIO B â€” Retorno do Cliente: gera a prÃ³xima revisÃ£o oficial */
               <button
                 onClick={() => setIsRevModalOpen(true)}
                 disabled={!isNewRevisionUnlocked}
                 className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
                 title={
                   isNewRevisionUnlocked
-                    ? `Cria a revisão oficial ${nextVersionLabel} do documento`
-                    : 'Bloqueado: a nova revisão oficial só nasce após a conclusão da Análise do Cliente.'
+                    ? `Cria a revisÃ£o oficial ${nextVersionLabel} do documento`
+                    : 'Bloqueado: a nova revisÃ£o oficial sÃ³ nasce apÃ³s a conclusÃ£o da AnÃ¡lise do Cliente.'
                 }
               >
                 <UploadCloud className="w-4 h-4" />
-                Subir Nova Revisão Oficial (Gerar {nextVersionLabel})
+                Subir Nova RevisÃ£o Oficial (Gerar {nextVersionLabel})
               </button>
             )}
           </div>
         )}
       </div>
 
-      {/* Modal de Upload de Nova Revisão Oficial (CENÁRIO B — R+1 pós-Cliente) */}
+      {/* Modal de Upload de Nova RevisÃ£o Oficial (CENÃRIO B â€” R+1 pÃ³s-Cliente) */}
       <RevisionUploadForm
         isOpen={isRevModalOpen}
         onClose={() => setIsRevModalOpen(false)}
@@ -897,7 +900,7 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
         onSuccess={onUploadSuccess}
       />
 
-      {/* Modal de Correção Interna (CENÁRIO A — mantém a revisão atual) */}
+      {/* Modal de CorreÃ§Ã£o Interna (CENÃRIO A â€” mantÃ©m a revisÃ£o atual) */}
       <InternalCorrectionForm
         isOpen={isCorrectionModalOpen}
         onClose={() => setIsCorrectionModalOpen(false)}
@@ -911,9 +914,9 @@ function RevisionCard({ revision, isLatest, canUpload, canDecideAtStage, codigoD
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Sub-component: Metadata Card
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface MetadataCardProps {
   document: DocumentDetail;
@@ -928,10 +931,10 @@ function MetadataCard({ document }: MetadataCardProps) {
         <h2 className="text-xl font-bold text-gray-800">Ficha do Documento</h2>
       </div>
 
-      {/* Código e Título */}
+      {/* CÃ³digo e TÃ­tulo */}
       <div>
         <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">
-          Código do Documento
+          CÃ³digo do Documento
         </span>
         <p className="text-2xl font-bold text-gray-900 font-mono">
           {document.codigoDocumento}
@@ -940,7 +943,7 @@ function MetadataCard({ document }: MetadataCardProps) {
 
       <div>
         <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">
-          Título
+          TÃ­tulo
         </span>
         <p className="text-lg text-gray-800">{document.titulo}</p>
       </div>
@@ -952,8 +955,8 @@ function MetadataCard({ document }: MetadataCardProps) {
         </span>
         <span className="inline-block px-3 py-1 bg-slate-100 text-slate-700 text-sm rounded-md font-medium">
           {document.documentType
-            ? `${document.documentType.codigo} — ${document.documentType.nome}`
-            : 'Não definido'}
+            ? `${document.documentType.codigo} â€” ${document.documentType.nome}`
+            : 'NÃ£o definido'}
         </span>
       </div>
 
@@ -963,7 +966,7 @@ function MetadataCard({ document }: MetadataCardProps) {
           Disciplina
         </span>
         <span className="inline-block px-3 py-1 bg-slate-100 text-slate-700 text-sm rounded-md font-medium">
-          {document.contractDiscipline?.nome ?? 'Não definida'}
+          {document.contractDiscipline?.nome ?? 'NÃ£o definida'}
         </span>
       </div>
 
@@ -973,11 +976,11 @@ function MetadataCard({ document }: MetadataCardProps) {
           Pacote de Trabalho
         </span>
         <span className="inline-block px-3 py-1 bg-indigo-100 text-indigo-700 text-sm rounded-md font-medium">
-          {document.workPackage?.nome ?? 'Não vinculado'}
+          {document.workPackage?.nome ?? 'NÃ£o vinculado'}
         </span>
       </div>
 
-      {/* Metadados Dinâmicos */}
+      {/* Metadados DinÃ¢micos */}
       {document.metadata && Object.keys(document.metadata).length > 0 && (
         <div className="pt-3 border-t border-gray-100">
           <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-2">
@@ -989,7 +992,7 @@ function MetadataCard({ document }: MetadataCardProps) {
         </div>
       )}
 
-      {/* Informações de Auditoria */}
+      {/* InformaÃ§Ãµes de Auditoria */}
       <div className="pt-4 border-t border-gray-100 space-y-3">
         <div className="flex items-center gap-2 text-sm">
           <User className="w-4 h-4 text-gray-400" />
@@ -1001,7 +1004,7 @@ function MetadataCard({ document }: MetadataCardProps) {
         </div>
         <div className="flex items-center gap-2 text-sm">
           <Calendar className="w-4 h-4 text-gray-400" />
-          <span className="text-gray-500">Data de Criação:</span>
+          <span className="text-gray-500">Data de CriaÃ§Ã£o:</span>
           <span className="text-gray-800">
             {new Date(document.createdAt).toLocaleString('pt-BR')}
           </span>
@@ -1022,9 +1025,9 @@ function MetadataCard({ document }: MetadataCardProps) {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Main Component: DocumentDetail
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export function DocumentDetail() {
   const { id, documentId: routeDocumentId } = useParams<{ id?: string; documentId?: string }>();
@@ -1039,23 +1042,24 @@ export function DocumentDetail() {
   const [selectedFileName, setSelectedFileName] = useState('');
   const [selectedRevisionId, setSelectedRevisionId] = useState<number | null>(null);
 
-// Épico 10: Modal do Fluxograma Visual
+// Ã‰pico 10: Modal do Fluxograma Visual
   const [isFlowOpen, setIsFlowOpen] = useState(false);
 
-  // Etapa 2.6: Permissões RBAC do usuário logado no contrato ativo.
-  const { canUploadRevision, canDecideAtStage } = usePermissions();
+  // Etapa 2.6: PermissÃµes RBAC do usuÃ¡rio logado no contrato ativo.
+  const { canUploadRevision, canDecideAtStage, canCollaborate, role } = usePermissions();
+  const { user } = useAuth();
 
   const rawId = routeDocumentId ?? id;
   const documentId = Number(rawId);
-  // Etapa 2.6: apenas GESTOR/COORDENADOR sobem revisões ou corrigem internamente.
+  // Etapa 2.6: apenas GESTOR/COORDENADOR sobem revisÃµes ou corrigem internamente.
   const canUpload = canUploadRevision;
 
-  // ÉPICO 9: Estado dos Apontamentos de Horas deste documento
+  // Ã‰PICO 9: Estado dos Apontamentos de Horas deste documento
   const timesheet = useTimesheet(documentId);
 
   const fetchDocument = async () => {
     if (!rawId || isNaN(documentId)) {
-      setError('ID do documento inválido.');
+      setError('ID do documento invÃ¡lido.');
       setIsLoading(false);
       return;
     }
@@ -1081,7 +1085,7 @@ export function DocumentDetail() {
     void fetchDocument();
   }, [rawId]);
 
-  // ÉPICO 9: Carrega o histórico de horas assim que o documento é aberto
+  // Ã‰PICO 9: Carrega o histÃ³rico de horas assim que o documento Ã© aberto
   useEffect(() => {
     timesheet.fetchTimeLogs();
   }, [timesheet.fetchTimeLogs]);
@@ -1125,7 +1129,7 @@ export function DocumentDetail() {
         <div className="bg-white rounded-xl shadow-sm border border-red-100 p-8 text-center">
           <AlertTriangle className="w-12 h-12 text-red-400 mx-auto mb-4" />
           <h2 className="text-xl font-bold text-gray-800 mb-2">Erro ao Carregar Documento</h2>
-          <p className="text-gray-500 mb-4">{error || 'Documento não encontrado.'}</p>
+          <p className="text-gray-500 mb-4">{error || 'Documento nÃ£o encontrado.'}</p>
           <button
             onClick={handleBack}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors mx-auto"
@@ -1160,7 +1164,7 @@ export function DocumentDetail() {
               Detalhamento do Documento
             </h1>
             <p className="text-sm text-gray-500 mt-1">
-              {document.codigoDocumento} — {document.titulo}
+              {document.codigoDocumento} â€” {document.titulo}
             </p>
           </div>
         </div>
@@ -1170,7 +1174,7 @@ export function DocumentDetail() {
           <button
             onClick={() => setIsFlowOpen(true)}
             className="flex items-center gap-2 px-4 py-2 bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 rounded-lg font-medium transition-colors"
-            title="Visualizar a Máquina de Estados do fluxo de aprovação"
+            title="Visualizar a MÃ¡quina de Estados do fluxo de aprovaÃ§Ã£o"
           >
             <Workflow className="w-4 h-4" />
             Visualizar Fluxo
@@ -1182,7 +1186,7 @@ export function DocumentDetail() {
               rel="noopener noreferrer"
               download
               className="flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-medium transition-colors"
-              title="Baixar arquivo da revisão atual"
+              title="Baixar arquivo da revisÃ£o atual"
             >
               <Download className="w-4 h-4" />
               Baixar {latestRevision.versionLabel}
@@ -1200,11 +1204,19 @@ export function DocumentDetail() {
 
         {/* Right Column: Revision Timeline */}
         <div className="lg:col-span-3">
+          {latestRevision && (
+            <VerificationQrPanel
+              contractId={document.contract.id}
+              documentId={document.id}
+              revisionId={latestRevision.id}
+              revisionLabel={latestRevision.versionLabel}
+            />
+          )}
           <div className="flex items-center gap-2 mb-4">
             <History className="w-5 h-5 text-indigo-600" />
-            <h2 className="text-xl font-bold text-gray-800">Linha do Tempo de Revisões</h2>
+            <h2 className="text-xl font-bold text-gray-800">Linha do Tempo de RevisÃµes</h2>
             <span className="text-sm text-gray-500">
-              {document.revisions.length} revisão(ões)
+              {document.revisions.length} revisÃ£o(Ãµes)
             </span>
           </div>
 
@@ -1213,7 +1225,7 @@ export function DocumentDetail() {
               <FileText className="w-10 h-10 text-slate-300 mx-auto mb-3" />
               <h3 className="font-semibold text-slate-700">Documento Esqueleto</h3>
               <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
-                Este documento foi cadastrado apenas com os metadados. O arquivo técnico ainda não foi anexado — suba a primeira revisão (R0) quando o físico estiver disponível.
+                Este documento foi cadastrado apenas com os metadados. O arquivo tÃ©cnico ainda nÃ£o foi anexado â€” suba a primeira revisÃ£o (R0) quando o fÃ­sico estiver disponÃ­vel.
               </p>
             </div>
           ) : (
@@ -1236,7 +1248,7 @@ export function DocumentDetail() {
         </div>
       </div>
 
-      {/* ÉPICO 9: Apontamento de Horas (Timesheet) */}
+      {/* Ã‰PICO 9: Apontamento de Horas (Timesheet) */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <div className="flex items-center gap-2 mb-5 pb-4 border-b border-gray-100">
           <Hourglass className="w-5 h-5 text-blue-600" />
@@ -1247,7 +1259,7 @@ export function DocumentDetail() {
           <div>
             <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
               <PlusCircle className="w-4 h-4 text-blue-600" />
-              Lançar Horas
+              LanÃ§ar Horas
             </h3>
             <TimesheetForm
               onSubmit={timesheet.createTimeLog}
@@ -1260,7 +1272,7 @@ export function DocumentDetail() {
           <div>
             <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
               <Clock className="w-4 h-4 text-indigo-600" />
-              Histórico de Horas
+              HistÃ³rico de Horas
             </h3>
             <TimesheetList
               timeLogs={timesheet.timeLogs}
@@ -1271,7 +1283,19 @@ export function DocumentDetail() {
         </div>
       </div>
 
-      {/* PATCH 10.2: Fluxograma Visual Interativo (Máquina de Estados) */}
+      {/* PATCH 10.2: Fluxograma Visual Interativo (MÃ¡quina de Estados) */}
+      {document && (
+        <CollaborationPanel
+          contractId={document.contract.id}
+          documentId={document.id}
+          revisionId={null}
+          canWrite={canCollaborate}
+          currentUserId={user?.id}
+          isManager={role === 'GESTOR'}
+        />
+      )}
+
+      {/* PATCH 10.2: Fluxograma Visual Interativo (Mǭquina de Estados) */}
       <WorkflowFlowchart
         isOpen={isFlowOpen}
         onClose={() => setIsFlowOpen(false)}
@@ -1295,7 +1319,7 @@ export function DocumentDetail() {
           disciplina: document.contractDiscipline?.nome,
           workPackage: document.workPackage?.nome,
           tipoDocumento: document.documentType
-            ? `${document.documentType.codigo} — ${document.documentType.nome}`
+            ? `${document.documentType.codigo} â€” ${document.documentType.nome}`
             : undefined,
         }}
         currentRevision={
@@ -1332,3 +1356,7 @@ export function DocumentDetail() {
     </div>
   );
 }
+
+
+
+

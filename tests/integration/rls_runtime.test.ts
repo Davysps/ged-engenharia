@@ -30,6 +30,7 @@ const PORTAL_WEBHOOKS_RLS_MIGRATION_SQL = resolve(process.cwd(), 'prisma/migrati
 const AI_GATEWAY_RLS_MIGRATION_SQL = resolve(process.cwd(), 'prisma/rls/fase5_ai_gateway_rls.sql');
 const AI_EXTRACTION_RLS_MIGRATION_SQL = resolve(process.cwd(), 'prisma/rls/fase5_ai_extraction_rls.sql');
 const AI_SEMANTIC_RLS_MIGRATION_SQL = resolve(process.cwd(), 'prisma/rls/fase5_ai_semantic_rls.sql');
+const FASE6_COLLABORATION_RLS_MIGRATION_SQL = resolve(process.cwd(), 'prisma/rls/fase6_collaboration_rls.sql');
 
 // Variáveis declaradas no escopo do describe para acesso nos testes
 let suffix: string;
@@ -60,6 +61,7 @@ async function ensureRlsPoliciesApplied(): Promise<void> {
   await ensurePolicyFromMigration(AI_GATEWAY_RLS_MIGRATION_SQL, 'AiUsageLog');
   await ensurePolicyFromMigration(AI_EXTRACTION_RLS_MIGRATION_SQL, 'AiExtractionSuggestion');
   await ensurePolicyFromMigration(AI_SEMANTIC_RLS_MIGRATION_SQL, 'DocumentChunk');
+  await ensurePolicyFromMigration(FASE6_COLLABORATION_RLS_MIGRATION_SQL, 'CollaborationComment');
 }
 
 async function provisionRuntimeRole(): Promise<void> {

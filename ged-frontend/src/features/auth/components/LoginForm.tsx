@@ -3,10 +3,13 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../../contexts/AuthContext';
 import { getApiErrorMessage } from '../../../lib/errors';
 import { brand } from '../../../lib/brand';
+import { useBranding } from '../../../contexts/BrandingContext';
 import { Building2, Lock, Mail, Loader2 } from 'lucide-react';
 
 export function LoginForm() {
   const { login } = useAuth();
+  const { branding } = useBranding();
+  const primaryColor = branding?.primaryColor ?? '#2563eb';
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [error, setError] = useState('');
@@ -30,14 +33,30 @@ export function LoginForm() {
   return (
     <div className="w-full max-w-md p-8 bg-white rounded-xl shadow-lg border border-gray-100">
       <div className="flex flex-col items-center mb-8">
-        <div className="p-3 bg-blue-600 rounded-lg mb-4">
-          <Building2 className="w-8 h-8 text-white" />
+        <div
+          className="p-3 rounded-lg mb-4"
+          style={{ backgroundColor: primaryColor }}
+        >
+          {branding?.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt={`Logo ${branding.organizationName}`}
+              className="w-8 h-8 object-contain rounded bg-white/90 p-0.5"
+            />
+          ) : (
+            <Building2 className="w-8 h-8 text-white" />
+          )}
         </div>
-        <h2 className="text-2xl font-bold text-gray-800">{brand.product}</h2>
+        <h2 className="text-2xl font-bold text-gray-800">
+          {branding?.portalTitle ?? brand.product}
+        </h2>
         <p className="text-gray-500 text-sm mt-1">Acesse sua conta corporativa</p>
         <p className="text-[11px] font-semibold uppercase tracking-widest text-gray-400 mt-2">
-          {brand.company}
+          {branding?.organizationName ?? brand.company}
         </p>
+        {branding?.footerText && (
+          <p className="text-xs text-gray-400 mt-2 text-center">{branding.footerText}</p>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -92,7 +111,8 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 disabled:opacity-70 transition-all mt-2"
+          style={{ backgroundColor: primaryColor }}
+          className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-70 transition-all mt-2"
         >
           {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Entrar no Sistema'}
         </button>

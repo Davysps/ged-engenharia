@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { adminPrisma } from '../lib/db/adminPool';
 import { getMailProvider, type MailProvider } from '../lib/mail/mailProvider';
+import { resolveEmailSender } from '../lib/branding';
 import { getTenantContractId, getTenantOrganizationId } from '../lib/tenantContext';
 
 /**
@@ -130,6 +131,23 @@ export class EmailOutboxService {
       }
     }
 
+    // Cache do remetente por organização dentro do lote (white-label, Fase 6.1).
+    const senderCache = new Map<number, { from: string | null; replyTo: string | null }>();
+    const resolveSender = async (organizationId: number | null) => {
+      if (!organizationId) return { from: null, replyTo: null };
+      const cached = senderCache.get(organizationId);
+      if (cached) return cached;
+      const organization = await adminPrisma.organization.findUnique({
+        where: { id: organizationId },
+        select: { nome: true, branding: true },
+      });
+      const sender = organization
+        ? resolveEmailSender(organization)
+        : { from: null, replyTo: null };
+      senderCache.set(organizationId, sender);
+      return sender;
+    };
+
     for (const candidate of candidates) {
       const claimed = await adminPrisma.emailOutbox.updateMany({
         where: { id: candidate.id, status: 'PENDENTE' },
@@ -146,11 +164,14 @@ export class EmailOutboxService {
         if (providerInitError || !provider) {
           throw providerInitError ?? new Error('Provedor de e-mail indisponível.');
         }
+        const sender = await resolveSender(email.organizationId);
         await provider.send({
           to: email.toEmail,
           subject: email.subject,
           text: email.textBody,
           html: email.htmlBody,
+          ...(sender.from ? { from: sender.from } : {}),
+          ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
         });
 
         await adminPrisma.emailOutbox.update({

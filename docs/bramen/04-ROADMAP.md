@@ -27,7 +27,7 @@
 | 3 | Document Control 2.0 | **Concluída** | `feat/fase-3-document-control` (mergeada em `c09248d`) |
 | 4 | Workflow configurável, GRD 2.0, assinatura e notificações | **Concluída** | `feat/fase-4-workflow-grd` (mergeada em `d1f26ee`) |
 | 5 | Inteligência Bramen (IA) | **Concluída** | `feat/fase-5-inteligencia-ia` (mergeada em `7485e6c`) |
-| 6 | White-label, colaboração e mobilidade | Não iniciada | — |
+| 6 | White-label, colaboração e mobilidade | **Em andamento** | `feat/fase-6-white-label-colaboracao-mobilidade` |
 | 7 | Analytics e Planejamento | Não iniciada | — |
 | 8 | Comercialização e Operação | Não iniciada | — |
 | 9 | Piloto e go-to-market | Contínua | — |
@@ -123,6 +123,10 @@ consultoria B recebe 403/404; RLS comprovada; suíte verde; push.
 - 3 consultorias design partners; onboarding assistido; métricas; ajustes; estudo de caso; validação de preço.
 
 ## 3. Onde estamos agora
+
+**Fase 6 - em andamento na branch `feat/fase-6-white-label-colaboracao-mobilidade`.**
+Etapas 6.1/6.2/6.3 concluidas; etapa 6.4 (colaboracao em tempo real, DEC-037) implementada com testes/docs, pronta para commit/push.
+
 
 **Fase 0 — concluída e mergeada na `main`** (CI verde, marca Bramen Docs aplicada, higiene feita).
 
@@ -287,8 +291,13 @@ cobertura 4.4 backend ≥ 80% statements em todos os arquivos novos/alterados (n
 (etapas 4.1–4.4) e **mergeada na `main` em 2026-12-21** (`d1f26ee`).
 
 **Fase 5 — concluída e mergeada na `main` em 2026-12-22 (`7485e6c`)** (O4 respondida: gateway
-agnóstico + Gemini com fallback OpenAI; DEC-030). A próxima fase é a Fase 6 — White-label,
-colaboração e mobilidade.
+agnóstico + Gemini com fallback OpenAI; DEC-030).
+
+**Fase 6 — em andamento na branch `feat/fase-6-white-label-colaboracao-mobilidade`.** Etapas 6.1,
+6.2 e 6.3 concluídas: branding white-label por organização + remetente de e-mail na outbox (DEC-034),
+PWA instalável + QR de verificação de revisão vigente com rota pública sem vazamento de dados
+internos (DEC-035) e onboarding wizard com progresso derivado de dados reais e dispensa auditada
+(DEC-036). Próxima etapa: 6.4 colaboração em tempo real.
 Etapa 5.1 concluída: gateway de IA agnóstico (`src/lib/ai/*`: interface `AiProvider`, Gemini padrão,
 OpenAI fallback, Noop na ausência de chave), feature flag efetiva por contrato/organização
 (`contract.aiEnabled ?? organization.aiEnabled`), orçamento mensal em cascata

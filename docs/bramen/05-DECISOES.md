@@ -648,6 +648,151 @@
 
 ---
 
+## DEC-034 — Branding white-label por organização e remetente de e-mail
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 6.1 usa `Organization.branding` (JSON já existente, ADR-010) como fonte única de
+  branding por organização, sem migration:
+  1. **Lib pura (`src/lib/branding.ts`):** schema Zod strict com limites (`logoUrl` http(s) sem
+     credenciais até 2048, cores `#RRGGBB` normalizadas em maiúscula, e-mails até 254 em minúsculas,
+     `portalTitle`/`senderName` 120, `footerText` 500), defaults da marca Bramen Docs
+     (`#0B2230`/`#0F766E`), merge parcial (`null`/vazio limpa, ausente preserva), leitura tolerante
+     de dados legados (`resolveBranding`), projeção pública (`toPublicBranding`) que exclui
+     remetente/reply-to e sanitização de nome de remetente contra injeção de cabeçalhos.
+  2. **API autenticada:** `GET /organizations/:organizationId/branding` (qualquer membro, via
+     `requireOrganizationMembership`) e `PUT /organizations/:organizationId/branding` (apenas
+     `ORG_ADMIN`; `403 BRANDING_FORBIDDEN`; validação inválida `400 BRANDING_INVALID` com lista de
+     issues). Como `AuditLog` é contract-scoped e branding é da organização, a trilha fica em
+     `Organization.settings.brandingAudit` (últimas 20 entradas com ação, data, usuário e campos) e em
+     log estruturado `ORGANIZATION_BRANDING_UPDATED`.
+  3. **API pública:** `GET /public/branding/:slug` resolve somente organização ativa
+     (`adminBootstrap.resolveActiveOrganizationBrandingBySlug`) e devolve apenas campos públicos
+     (`organizationName`, `slug`, `logoUrl`, `primaryColor`, `secondaryColor`, `portalTitle`,
+     `footerText`, `supportEmail`); slug inexistente/inválido/inativo → `404 BRANDING_NOT_FOUND`.
+  4. **Remetente de e-mail:** `MailMessage` ganha `from`/`replyTo` opcionais; SES (`FromEmailAddress`/
+     `ReplyToAddresses`) e Resend (`from`/`reply_to`) respeitam o override; `EmailOutboxService`
+     resolve o remetente da organização dona do e-mail (`senderName ?? nome <senderEmail>`,
+     `replyTo ?? senderEmail`) com cache por lote e fallback para o remetente global quando
+     `senderEmail` não está configurado.
+  5. **Frontend:** `lib/branding.ts` (slug por `?org=` ou subdomínio via `VITE_BRANDING_BASE_DOMAIN`,
+     variáveis CSS `--brand-primary`/`--brand-secondary`), `branding.service.ts`,
+     `BrandingContext`/`useBranding` (organização ativa quando autenticado; público por slug quando
+     anônimo), aplicação de logo/título/cores/rodapé em login, `AuthShell`, portal do cliente,
+     dashboard e layout do contrato, e página `/organizacao/branding` (ORG_ADMIN) com formulário,
+     preview, estados de erro/sucesso e link no dashboard.
+- **Racional:** reutilizar o JSON `Organization.branding` evita migration e mantém o white-label
+  isolado por tenant; a projeção pública separada impede vazamento de configurações internas de
+  remetente; o remetente resolvido no processador da outbox mantém o envio assíncrono sem acoplar os
+  fluxos de negócio; a trilha em `settings.brandingAudit` preserva auditabilidade sem alterar o
+  modelo contract-scoped de `AuditLog`.
+- **Consequência:** novos arquivos `src/lib/branding.ts`,
+  `src/modules/organizations/organizationBranding.controller.ts`,
+  `src/modules/organizations/publicBranding.routes.ts`,
+  `ged-frontend/src/lib/branding.ts`, `ged-frontend/src/services/branding.service.ts`,
+  `ged-frontend/src/contexts/BrandingContext.tsx`,
+  `ged-frontend/src/features/organization/pages/BrandingSettingsPage.tsx`; alterações em
+  `organization.routes.ts`, `app.ts`, `adminBootstrap.ts`, `mailProvider.ts`,
+  `emailOutbox.service.ts`, `App.tsx`, `LoginForm.tsx`, `AuthShell.tsx`, `PortalHome.tsx`,
+  `Dashboard.tsx` e `ContractLayout.tsx`; nova env opcional `VITE_BRANDING_BASE_DOMAIN`; testes
+  unitários `branding.test.ts`, `brandingController.test.ts`, `mailProvider.test.ts` e
+  `emailOutbox.test.ts` estendidos; integração `organization_branding.test.ts`; frontend
+  `tests/branding/branding.test.tsx`; cobertura backend dos arquivos alterados ≥ 87% statements/lines
+  (novos: 97,5% `lib/branding`, 100% `organizationBranding.controller`).
+
+---
+
+## DEC-035 — PWA instalável e QR de verificação de revisão vigente
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 6.2 entrega mobilidade e verificação pública de documentos:
+  1. **PWA:** `public/manifest.webmanifest` (standalone, tema `#0B2230`, ícones 192/512), ícones PNG
+     em `public/icons/` + `apple-touch-icon.png`, metadados em `index.html` e service worker
+     `public/sw.js` com shell em cache-first, navegação em network-first com fallback offline do
+     `index.html` e exclusão explícita de requisições não-GET, cross-origin, com `Authorization` ou
+     de `/auth`/`/api`. Registro apenas em produção (`src/lib/pwa.ts` chamado em `main.tsx`), hook
+     `useInstallPrompt` (eventos `beforeinstallprompt`/`appinstalled`) e componente
+     `InstallAppButton` ("Instalar app") no dashboard.
+  2. **Token de verificação (`src/lib/verification.ts`):** token auto-contido
+     `base64url(payload).base64url(HMAC-SHA256)` com payload Zod strict
+     `{v:1, d, r, c, iat, exp?}` (documento, revisão, contrato). Segredo
+     `VERIFICATION_SECRET || JWT_SECRET`; comparação de assinatura em tempo constante; TTL opcional
+     via `VERIFICATION_TTL_DAYS` (ausente/0 = sem expiração, inteiro 1..3650 com clamp); erros
+     tipados `VERIFICATION_INVALID` (400) e `VERIFICATION_EXPIRED` (410); URL pública
+     `APP_URL/verificar/:token`.
+  3. **API autenticada:** `GET /contracts/:contractId/documents/:documentId/verification`
+     (`verifyToken` + `requireContractMembership`) devolve token/URL da revisão vigente (mais
+     recente por `createdAt desc, id desc`) ou `?revisionId=` para revisão específica; documento ou
+     revisão fora do contrato/inexistente → `404 VERIFICATION_NOT_FOUND` (cross-tenant não vaza
+     existência); documento sem revisões → 404.
+  4. **API pública:** `GET /public/verify/:token` valida assinatura/expiração, resolve o tenant de
+     forma estreita via `adminPrisma` e consulta os dados sob `runWithTenant`/RLS, conferindo se
+     `documentId` e `contractId` do token correspondem à revisão. Devolve somente `valid`,
+     `verifiedAt`, `issuedAt`, `expiresAt`, `isCurrent` (comparado à revisão mais recente),
+     `document` (código, título, disciplina), `revision` (rótulo, status, estado da informação,
+     adequação, data), `contract` (código, nome) e `organization` (projeção pública do branding);
+     nunca expõe OCR, comentários, carimbos, `filePath` ou remetente.
+  5. **Frontend:** página pública `/verificar/:token` com estados vigente/superada/não aprovada/
+     inválida (e expirada), dados do documento e branding público; painel `VerificationQrPanel` no
+     detalhe do documento gerando QR (`qrcode`) da revisão vigente, com copiar link e abrir
+     verificação.
+- **Racional:** o token assinado permite verificação offline/impressa sem sessão e sem armazenar
+  estado por QR; a checagem de vigência acontece sempre no servidor contra a revisão mais recente,
+  evitando QR "congelado" em revisão superada; a projeção pública mínima e o RLS preservam o
+  isolamento e não vazam dados internos.
+- **Consequência:** novos arquivos `src/lib/verification.ts`,
+  `src/modules/verification/{verification.controller.ts,verification.routes.ts,publicVerification.routes.ts}`,
+  `ged-frontend/src/lib/pwa.ts`, `ged-frontend/src/hooks/useInstallPrompt.ts`,
+  `ged-frontend/src/components/pwa/InstallAppButton.tsx`,
+  `ged-frontend/src/services/verification.service.ts`,
+  `ged-frontend/src/features/verification/pages/VerificationPage.tsx`,
+  `ged-frontend/src/features/documents/components/VerificationQrPanel.tsx`,
+  `ged-frontend/public/{manifest.webmanifest,sw.js,icons/icon-192.png,icons/icon-512.png,apple-touch-icon.png}`;
+  alterações em `app.ts`, `index.html`, `main.tsx`, `App.tsx`, `Dashboard.tsx`,
+  `DocumentDetail.tsx` e `ged-frontend/package.json`/lock (dependência `qrcode` + `@types/qrcode`);
+  novas envs opcionais `VERIFICATION_SECRET`, `VERIFICATION_TTL_DAYS` e `APP_URL`; testes unitários
+  `verification.test.ts`/`verificationController.test.ts`, integração `revision_verification.test.ts`
+  (RBAC, cross-tenant, token adulterado/expirado, revisão superada, sem vazamento) e frontend
+  `tests/verification/verification.test.tsx`; cobertura backend 6.2: 96,35% statements e 97,7% linhas
+  (novos: 95,71% `lib/verification`, 97,01% controller).
+
+---
+
+## DEC-036 — Onboarding wizard com progresso derivado de dados reais
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisão:** a Fase 6.3 entrega um guia de primeiros passos por organização sem persistir
+  estado de conclusão manual:
+  1. **Lib `src/lib/onboarding.ts`:** define 6 passos fixos (`branding`, `client`, `contract`,
+     `team`, `document`, `workflow`) com título, descrição e rota de ação; `isBrandingConfigured`
+     considera branding personalizado quando há qualquer campo além dos defaults globais;
+     `buildOnboardingSteps` deriva `completed` dos fatos; `computeOnboardingProgress` calcula
+     `completed/total/percent/isComplete`; dispensa persistida em `Organization.settings.onboarding`
+     (`dismissedAt`, `dismissedBy`) com histórico `settings.onboardingAudit` (últimos 20 eventos).
+  2. **API autenticada:** `GET /organizations/:organizationId/onboarding` (membros via
+     `requireOrganizationMembership`) consulta contagens reais sob o contexto de tenant (clientes,
+     contratos, membros da organização, documentos, aprovações e GRDs) e devolve passos, progresso e
+     dispensa; `400 ONBOARDING_INVALID` para id inválido e `404 ONBOARDING_NOT_FOUND` para
+     organização inexistente. `POST /organizations/:organizationId/onboarding/dismiss` exige
+     `ORG_ADMIN` (`403 ONBOARDING_FORBIDDEN`), persiste a dispensa e registra auditoria
+     (`settings.onboardingAudit` + log `ONBOARDING_DISMISSED`), já que `AuditLog` é contract-scoped.
+  3. **Frontend:** página `/onboarding` com barra de progresso, checklist com links de ação e
+     dispensa para `ORG_ADMIN`; card `OnboardingCard` no dashboard enquanto o onboarding não estiver
+     concluído nem dispensado, com atalho para o guia e dispensa rápida.
+- **Racional:** derivar o progresso de dados reais evita “completion theater” e mantém o guia
+  coerente mesmo se dados forem criados por outra rota; a dispensa é apenas preferência de UI e não
+  altera o cálculo de progresso.
+- **Consequência:** novos arquivos `src/lib/onboarding.ts`,
+  `src/modules/organizations/organizationOnboarding.controller.ts`,
+  `ged-frontend/src/services/onboarding.service.ts`,
+  `ged-frontend/src/features/organization/pages/OnboardingPage.tsx`,
+  `ged-frontend/src/features/organization/components/OnboardingCard.tsx`; alterações em
+  `organization.routes.ts`, `App.tsx` e `Dashboard.tsx`; testes unitários `onboarding.test.ts` e
+  `onboardingController.test.ts`, integração `onboarding.test.ts` (cross-tenant, progresso real,
+  dispensa/RBAC/auditoria) e frontend `tests/onboarding/onboarding.test.tsx`; cobertura backend
+  6.3: 100% statements/branches/functions/lines nos arquivos novos.
+
+---
+
 ## Decisões abertas (resolver antes da fase indicada)
 
 | # | Decisão | Fase | Opções |
@@ -659,3 +804,18 @@
 | O5 | Gateway de pagamento | 8 | Stripe · Asaas · Pagar.me |
 | O6 | Alvo de deploy | 8 | ECS Fargate + CloudFront · PaaS |
 | O7 | Provedor ICP-Brasil | pós-MVP | Clicksign · D4Sign · outro |
+
+---
+
+## DEC-037 - Colaboracao em tempo real por contrato/documento (comentarios + presenca SSE)
+- **Data:** 2026-12-22
+- **Status:** aceita
+- **Decisao:** a Fase 6.4 adiciona colaboracao em tempo real no contexto do documento, sem vazar dados entre contratos/organizacoes:
+  1. **Modelo tenant-scoped:** `CollaborationComment` (`organizationId`, `contractId`, `documentId`, `revisionId?`, `authorId`, `body`, `status OPEN|RESOLVED`, `resolvedAt/resolvedById`) com FK para Organization/Contract/Document/Revision/User, indices por contrato/documento/revisao/autor/organizacao e `onDelete` coerente (`Cascade` para escopo documental, `SetNull` para revisao/resolvedor). Migration `20261222180000_fase6_collaboration` + politica RLS idempotente `prisma/rls/fase6_collaboration_rls.sql` (`tenant_isolation` por `contractId`/organizacao do contrato); modelo incluido em `TENANT_SCOPED_MODELS`.
+  2. **Hub SSE em memoria:** `src/modules/collaboration/collaborationHub.ts` registra conexoes por `contractId`+`documentId`, calcula presenca por usuario e publica eventos apenas para conexoes do mesmo contrato/documento (`comment.created`, `comment.updated`, `comment.deleted`, `presence.updated`), com remocao defensiva de conexoes quebradas.
+  3. **API autenticada (contract-scoped):** `GET /contracts/:contractId/collaboration/comments?documentId=&revisionId?`, `POST .../comments?documentId=`, `PATCH .../comments/:commentId`, `DELETE .../comments/:commentId` e `GET .../events?documentId=` (SSE). Todas exigem `verifyToken` + `requireContractMembership`; documento/revisao sao validados como pertencentes ao contrato antes da leitura/escrita/stream.
+  4. **RBAC/auditoria:** leitura para membros do contrato; criacao restrita a papeis internos (`GESTOR`, `COORDENADOR`, `ENGENHEIRO`, `PLANEJADOR`, `DOC_CONTROL`); edicao/resolucao/reabertura/exclusao apenas pelo autor ou `GESTOR`. Auditoria contract-scoped (`COLLAB_COMMENT_CREATED|UPDATED|RESOLVED|REOPENED|DELETED`) via `AuditService`.
+  5. **Frontend:** `CollaborationPanel` no detalhe do documento com lista de comentarios, presenca online, criacao, resolver/reabrir e excluir; hook `useCollaborationEvents` consome SSE autenticado (`Authorization: Bearer`) com reconexao exponencial (sem `EventSource` nativo por limitacao de header). O painel so habilita escrita para papeis internos (`canCollaborate`).
+- **Racional:** comentarios de revisao precisam de contexto contratual e trilha auditavel; SSE com hub em memoria entrega atualizacao/presenca sem polling agressivo e sem infraestrutura adicional nesta fase; filtragem por contrato/documento + RLS + validacao de escopo impede vazamento cross-tenant.
+- **Consequencia:** novos arquivos de backend (`src/modules/collaboration/*`), frontend (`ged-frontend/src/features/collaboration/*`), migration/RLS e testes (`tests/unit/collaboration*.test.ts`, `tests/integration/collaboration.test.ts`, `ged-frontend/tests/collaboration/CollaborationPanel.test.tsx`). A presenca e efemera (memoria do processo); read-receipts/threads avancadas ficam fora do escopo 6.4.
+

@@ -320,3 +320,32 @@ export async function userHasOrganizationMembership(userId: number): Promise<boo
   });
   return membership !== null;
 }
+
+export interface PublicOrganizationBrandingScope {
+  id: number;
+  nome: string;
+  slug: string;
+  branding: unknown;
+}
+
+/**
+ * Resolução pública por slug para white-label (login/portal). Retorna apenas
+ * organizações ativas e os campos necessários para a marca pública.
+ */
+export async function resolveActiveOrganizationBrandingBySlug(
+  slug: string
+): Promise<PublicOrganizationBrandingScope | null> {
+  const normalized = slug.trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,50}$/.test(normalized)) return null;
+  const organization = await adminPrisma.organization.findUnique({
+    where: { slug: normalized },
+    select: { id: true, nome: true, slug: true, ativo: true, branding: true },
+  });
+  if (!organization || !organization.ativo) return null;
+  return {
+    id: organization.id,
+    nome: organization.nome,
+    slug: organization.slug,
+    branding: organization.branding,
+  };
+}
